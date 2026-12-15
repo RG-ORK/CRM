@@ -70,6 +70,10 @@ class CrmApp(tk.Tk):
         self.title(APP_TITLE)
         self.geometry("1400x760")
         self.minsize(1000, 560)
+        try:
+            self.state("zoomed")  # maximiert starten (kein Vollbild)
+        except tk.TclError:
+            pass
         icon = os.path.join(os.path.dirname(os.path.abspath(__file__)), "icon.ico")
         if os.path.exists(icon):
             try:
