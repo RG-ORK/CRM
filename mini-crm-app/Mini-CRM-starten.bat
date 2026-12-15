@@ -6,6 +6,7 @@ set "LOG=%~dp0start-log.txt"
 echo === Mini-CRM Start %date% %time% === > "%LOG%"
 
 call :find_python
+echo find_python Ergebnis: PYEXE=%PYEXE% >> "%LOG%"
 if not defined PYEXE (
     echo Python nicht gefunden - automatische Installation (einmalig)...
     echo [auto-install] >> "%LOG%"
