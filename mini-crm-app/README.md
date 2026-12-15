@@ -22,6 +22,10 @@ Alles lokal auf deinem Windows-PC. Keine Cloud, keine Registrierung.
    (damit Umlaute in Word/Excel stimmen). Die CSV direkt als Datenquelle
    im Word-Seriendruck verwenden.
 
+## Problembehebung
+- **Fenster blitzt auf und schließt sich:** Im App-Ordner liegt dann die Datei `start-log.txt` – deren Inhalt zeigt die Ursache. Häufigste Ursache: Windows hat `python` als Microsoft-Store-Stub eingerichtet. Abhilfe: Windows-Einstellungen → Apps → Erweiterte App-Einstellungen → App-Ausführungsaliase → beide „App Installer“-Einträge für `python`/`python3` AUS schalten. Danach die .bat neu starten.
+- **Python wurde installiert, wird aber nicht gefunden:** Einmalig Windows neu starten (damit der neue PATH gilt) oder den PC neu booten.
+
 ## Dateien im Ordner
 - `Mini-CRM-starten.bat` – **hier Doppelklick** (installiert beim ersten Mal Python automatisch)
 - `install-python.ps1` – automatische Python-Installation (nur beim ersten Start)
