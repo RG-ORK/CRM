@@ -124,17 +124,34 @@ class CrmApp(tk.Tk):
         self.status.pack(side=tk.RIGHT)
 
     def _build_main(self) -> None:
-        paned = ttk.PanedWindow(self, orient=tk.HORIZONTAL)
-        paned.pack(fill=tk.BOTH, expand=True, padx=6, pady=6)
-        self.filter_frame = ttk.Frame(paned, padding=6)
-        self.list_frame = ttk.Frame(paned, padding=6)
-        self.detail_frame = ttk.Frame(paned, padding=6)
-        paned.add(self.filter_frame, weight=1)
-        paned.add(self.list_frame, weight=2)
-        paned.add(self.detail_frame, weight=3)
+        self.paned = ttk.PanedWindow(self, orient=tk.HORIZONTAL)
+        self.paned.pack(fill=tk.BOTH, expand=True, padx=6, pady=6)
+        self.filter_frame = ttk.Frame(self.paned, padding=6)
+        self.list_frame = ttk.Frame(self.paned, padding=6)
+        self.detail_frame = ttk.Frame(self.paned, padding=6)
+        self.paned.add(self.filter_frame, weight=1)
+        self.paned.add(self.list_frame, weight=2)
+        self.paned.add(self.detail_frame, weight=3)
+        self.paned.bind("<Configure>", lambda e: self.after(30, self._fix_sashes))
         self._build_filters()
         self._build_list()
         self._build_detail()
+        self.after(200, self._fix_sashes)
+
+    def _fix_sashes(self) -> None:
+        # Rechte Detailspalte immer vollstaendig sichtbar (feste Breite),
+        # Filter und Liste teilen sich den Rest.
+        w = self.paned.winfo_width()
+        if w < 400:
+            return
+        detail_w = 560
+        s0 = max(180, int(w * 0.16))
+        s1 = max(s0 + 220, w - detail_w)
+        try:
+            self.paned.sashpos(0, s0)
+            self.paned.sashpos(1, s1)
+        except tk.TclError:
+            pass
 
     def _build_filters(self) -> None:
         f = self.filter_frame
@@ -608,19 +625,19 @@ class CrmApp(tk.Tk):
             for i in idxs:
                 lcell = ttk.Frame(box)
                 lcell.grid(row=i, column=0, sticky=tk.NW, pady=1)
-                ttk.Label(lcell, text=self.headers[i], width=26, anchor=tk.W).pack(side=tk.LEFT)
+                ttk.Label(lcell, text=self.headers[i], width=22, anchor=tk.W).pack(side=tk.LEFT)
                 if self._legend_entry(self.headers[i]):
                     ttk.Button(lcell, text="ⓘ", width=2,
                                command=lambda f=self.headers[i]: self.on_info(f)).pack(side=tk.LEFT, padx=2)
                 value = row[i] if i < len(row) else ""
                 if self.headers[i] in LONG_TEXT_FIELDS:
-                    t = tk.Text(box, width=60, height=5, wrap=tk.WORD)
+                    t = tk.Text(box, width=48, height=5, wrap=tk.WORD)
                     t.insert("1.0", value)
                     t.grid(row=i, column=1, sticky=tk.EW, pady=1, padx=(6, 0))
                     self.detail_texts[i] = t
                 else:
                     var = tk.StringVar(value=value)
-                    e = ttk.Entry(box, textvariable=var, width=60)
+                    e = ttk.Entry(box, textvariable=var, width=48)
                     e.grid(row=i, column=1, sticky=tk.EW, pady=1, padx=(6, 0))
                     self.detail_entries[i] = var
             box.columnconfigure(1, weight=1)
