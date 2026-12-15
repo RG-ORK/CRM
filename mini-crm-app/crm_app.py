@@ -379,7 +379,7 @@ class CrmApp(tk.Tk):
             g = "(ohne)"
         if g not in GATTUNG_COLORS:
             GATTUNG_COLORS[g] = GATTUNG_PALETTE[len(GATTUNG_COLORS) % len(GATTUNG_PALETTE)]
-        return "g_" + str(abs(hash(g)) % 10**8)
+        return g
 
     def refresh_tree(self) -> None:
         self.tree.delete(*self.tree.get_children())
@@ -474,17 +474,6 @@ class CrmApp(tk.Tk):
         ttk.Checkbutton(self.detail_inner, text=" Fuer CSV-Export vormerken",
                         variable=self.detail_mark_var,
                         command=self.on_toggle_detail_mark).pack(anchor=tk.W, pady=(0, 6))
-
-    def on_toggle_detail_mark(self) -> None:
-        if self.detail_index is None:
-            return
-        if self.detail_mark_var.get():
-            self.selected.add(self.detail_index)
-        else:
-            self.selected.discard(self.detail_index)
-        if self.tree.exists(str(self.detail_index)):
-            self.tree.set(str(self.detail_index), "auswahl",
-                          "☑" if self.detail_index in self.selected else "")
         for title, idxs in self._sections_for_headers():
             box = ttk.LabelFrame(self.detail_inner, text=title, padding=6)
             box.pack(fill=tk.X, pady=4)
@@ -507,6 +496,17 @@ class CrmApp(tk.Tk):
         ttk.Button(btns, text="Aenderungen uebernehmen", command=self._commit_detail).pack(side=tk.LEFT)
         ttk.Button(btns, text="Verwerfen", command=self._render_detail).pack(side=tk.LEFT, padx=4)
         ttk.Button(btns, text="Datensatz loeschen", command=self.on_delete_row).pack(side=tk.LEFT, padx=4)
+
+    def on_toggle_detail_mark(self) -> None:
+        if self.detail_index is None:
+            return
+        if self.detail_mark_var.get():
+            self.selected.add(self.detail_index)
+        else:
+            self.selected.discard(self.detail_index)
+        if self.tree.exists(str(self.detail_index)):
+            self.tree.set(str(self.detail_index), "auswahl",
+                          "☑" if self.detail_index in self.selected else "")
 
     def _commit_detail(self) -> None:
         if self.detail_index is None or self.detail_index >= len(self.rows):
