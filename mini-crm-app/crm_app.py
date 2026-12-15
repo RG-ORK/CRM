@@ -70,6 +70,12 @@ class CrmApp(tk.Tk):
         self.title(APP_TITLE)
         self.geometry("1400x760")
         self.minsize(1000, 560)
+        icon = os.path.join(os.path.dirname(os.path.abspath(__file__)), "icon.ico")
+        if os.path.exists(icon):
+            try:
+                self.iconbitmap(icon)
+            except tk.TclError:
+                pass
 
         self.file_path: str | None = None
         self.sheet_names: list[str] = []
