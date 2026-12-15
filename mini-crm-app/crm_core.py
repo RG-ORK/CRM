@@ -14,16 +14,26 @@ from openpyxl import Workbook, load_workbook
 from openpyxl.utils import get_column_letter
 
 DEFAULT_SHEET = "Kontakte"
-HEADER_HINTS = ("Name", "E-Mail", "Kategorie")
+HEADER_HINTS = ("name", "e-mail", "mail", "medium", "telefon", "adresse", "status",
+                "firma", "organisation", "titel", "vorname", "nachname", "anrede")
 
 
 def find_header_row(ws, max_scan: int = 30) -> int:
-    """Findet die Kopfzeile: erste Zeile, die mindestens zwei Header-Hinweise enthaelt."""
+    """Findet die Kopfzeile: erste Zeile mit mind. zwei Header-Hinweisen (Teilstring, case-insensitive).
+
+    Fallback: erste Zeile mit mind. drei belegten Zellen.
+    """
+    fallback = None
     for row in ws.iter_rows(min_row=1, max_row=min(max_scan, ws.max_row)):
-        values = [str(c.value).strip() if c.value is not None else "" for c in row]
-        hits = sum(1 for hint in HEADER_HINTS if any(v == hint for v in values))
+        values = [str(c.value).strip().lower() if c.value is not None else "" for c in row]
+        nonempty = sum(1 for v in values if v)
+        hits = sum(1 for hint in HEADER_HINTS if any(hint in v for v in values))
         if hits >= 2:
             return row[0].row
+        if fallback is None and nonempty >= 3:
+            fallback = row[0].row
+    if fallback is not None:
+        return fallback
     raise ValueError("Keine Kopfzeile gefunden (erwartet z. B. Spalten 'Name' und 'E-Mail').")
 
 
