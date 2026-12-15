@@ -97,6 +97,8 @@ class CrmApp(tk.Tk):
         self.sort_reverse = False
         self.legend_rows: list[list[str]] = []
         self._current_sheet = ""
+        self.field_config = crm_core.load_field_config(
+            os.path.join(os.path.dirname(os.path.abspath(__file__)), crm_core.FIELD_CONFIG_FILE))
         self.selected: set[int] = set()
         self.detail_mark_var = tk.BooleanVar(value=False)
 
@@ -124,6 +126,7 @@ class CrmApp(tk.Tk):
         ttk.Button(bar, text="Neuer Datensatz …", command=self.on_wizard).pack(side=tk.LEFT)
         ttk.Button(bar, text="Importieren …", command=self.on_import).pack(side=tk.LEFT, padx=4)
         ttk.Button(bar, text="Feld hinzufügen …", command=self.on_add_column).pack(side=tk.LEFT, padx=4)
+        ttk.Button(bar, text="Feldinhalte definieren …", command=self.on_field_config).pack(side=tk.LEFT, padx=4)
         ttk.Button(bar, text="CSV-Export...", command=self.on_export_csv).pack(side=tk.LEFT, padx=4)
         self.status = ttk.Label(bar, text="Keine Datei geladen.", anchor=tk.E)
         self.status.pack(side=tk.RIGHT)
@@ -273,6 +276,9 @@ class CrmApp(tk.Tk):
                            command=lambda f=field: self.on_info(f)).pack(side=tk.LEFT, padx=4)
             values = sorted({row[self.headers.index(field)] for row in self.rows
                              if row[self.headers.index(field)]})
+            cfg = self.field_config.get(field, {})
+            if cfg.get("type") == "dropdown":
+                values = sorted(set(cfg.get("values", [])) | set(values))
             combo = ttk.Combobox(self.filter_dynamic, textvariable=self.filter_vars[field],
                                  values=["(alle)"] + values, state="normal", width=24)
             combo.pack(fill=tk.X)
@@ -640,6 +646,14 @@ class CrmApp(tk.Tk):
                     t.insert("1.0", value)
                     t.grid(row=i, column=1, sticky=tk.EW, pady=1, padx=(6, 0))
                     self.detail_texts[i] = t
+                elif self._field_type(self.headers[i]) == "dropdown":
+                    values = list(self.field_config.get(self.headers[i], {}).get("values", []))
+                    if value and value not in values:
+                        values.append(value)
+                    var = tk.StringVar(value=value)
+                    combo = ttk.Combobox(box, textvariable=var, values=values, state="readonly", width=42)
+                    combo.grid(row=i, column=1, sticky=tk.EW, pady=1, padx=(6, 0))
+                    self.detail_entries[i] = var
                 else:
                     var = tk.StringVar(value=value)
                     e = ttk.Entry(box, textvariable=var, width=44)
@@ -663,15 +677,28 @@ class CrmApp(tk.Tk):
             self.tree.set(str(self.detail_index), "auswahl",
                           "☑" if self.detail_index in self.selected else "")
 
+    def _field_type(self, name: str) -> str:
+        return self.field_config.get(name, {}).get("type", "text")
+
     def _commit_detail(self) -> None:
         if self.detail_index is None or self.detail_index >= len(self.rows):
             return
+        import re
+        problems = []
         for i, var in self.detail_entries.items():
-            self.rows[self.detail_index][i] = var.get()
+            val = var.get()
+            ftype = self._field_type(self.headers[i])
+            if ftype == "phone" and val.strip() and not re.fullmatch(r"[+0-9][0-9\-() /]{2,}", val.strip()):
+                problems.append(f"{self.headers[i]}: '{val}' sieht nicht wie eine Telefonnummer aus")
+            if ftype == "email" and val.strip() and not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", val.strip()):
+                problems.append(f"{self.headers[i]}: '{val}' sieht nicht wie eine E-Mail-Adresse aus")
+            self.rows[self.detail_index][i] = val
         for i, t in self.detail_texts.items():
             self.rows[self.detail_index][i] = t.get("1.0", "end-1c")
         self.dirty = True
         self.refresh_tree()
+        if problems:
+            messagebox.showwarning("Format-Hinweis", "Bitte prüfen:\n" + "\n".join(problems))
         self._set_status("Änderungen übernommen (noch nicht gespeichert – Strg+S).")
 
     def on_google_search(self) -> None:
@@ -783,6 +810,51 @@ class CrmApp(tk.Tk):
             self._set_status("Neuer Datensatz angelegt (noch nicht gespeichert – Strg+S).")
 
         render_step()
+
+    # ---------------------------------------------------------- Feld-Konfiguration
+    def on_field_config(self) -> None:
+        dlg = tk.Toplevel(self)
+        dlg.title("Feldinhalte definieren")
+        dlg.geometry("620x520")
+        dlg.transient(self)
+        dlg.grab_set()
+        ttk.Label(dlg, text="Typ je Feld wählen; bei „dropdown“ die erlaubten Werte (Komma-getrennt).",
+                  wraplength=580).pack(anchor=tk.W, padx=12, pady=(10, 4))
+        frame = ttk.Frame(dlg)
+        frame.pack(fill=tk.BOTH, expand=True, padx=12)
+        canvas = tk.Canvas(frame, highlightthickness=0)
+        sb = ttk.Scrollbar(frame, orient=tk.VERTICAL, command=canvas.yview)
+        inner = ttk.Frame(canvas)
+        inner.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
+        canvas.create_window((0, 0), window=inner, anchor=tk.NW)
+        canvas.configure(yscrollcommand=sb.set)
+        canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        sb.pack(side=tk.RIGHT, fill=tk.Y)
+        entries = {}
+        for r, h in enumerate(self.headers):
+            cfg = self.field_config.get(h, {"type": "text", "values": []})
+            ttk.Label(inner, text=h, width=30, anchor=tk.W).grid(row=r, column=0, sticky=tk.W, pady=1)
+            tvar = tk.StringVar(value=cfg.get("type", "text"))
+            ttk.Combobox(inner, textvariable=tvar, state="readonly", width=10,
+                         values=["text", "dropdown", "phone", "email"]).grid(row=r, column=1, pady=1, padx=4)
+            vvar = tk.StringVar(value=", ".join(cfg.get("values", [])))
+            ttk.Entry(inner, textvariable=vvar, width=34).grid(row=r, column=2, sticky=tk.EW, pady=1)
+            entries[h] = (tvar, vvar)
+        inner.columnconfigure(2, weight=1)
+
+        def save() -> None:
+            for h, (tvar, vvar) in entries.items():
+                self.field_config[h] = {"type": tvar.get(),
+                                         "values": [v.strip() for v in vvar.get().split(",") if v.strip()]}
+            crm_core.save_field_config(
+                os.path.join(os.path.dirname(os.path.abspath(__file__)), crm_core.FIELD_CONFIG_FILE),
+                self.field_config)
+            dlg.destroy()
+            self._rebuild_filter_combos()
+            self._render_detail()
+            self._set_status("Feld-Konfiguration gespeichert (feldconfig.json).")
+
+        ttk.Button(dlg, text="Speichern", command=save).pack(pady=8)
 
     # ---------------------------------------------------------- Import
     def on_import(self) -> None:
