@@ -148,7 +148,7 @@ class CrmApp(tk.Tk):
         w = self.paned.winfo_width()
         if w < 400:
             return
-        detail_w = 560
+        detail_w = 600
         s0 = max(180, int(w * 0.16))
         s1 = max(s0 + 220, w - detail_w)
         try:
@@ -629,19 +629,19 @@ class CrmApp(tk.Tk):
             for i in idxs:
                 lcell = ttk.Frame(box)
                 lcell.grid(row=i, column=0, sticky=tk.NW, pady=1)
-                ttk.Label(lcell, text=self.headers[i], width=22, anchor=tk.W).pack(side=tk.LEFT)
+                ttk.Label(lcell, text=self.headers[i], width=20, anchor=tk.W).pack(side=tk.LEFT)
                 if self._legend_entry(self.headers[i]):
                     ttk.Button(lcell, text="ⓘ", width=2,
                                command=lambda f=self.headers[i]: self.on_info(f)).pack(side=tk.LEFT, padx=2)
                 value = row[i] if i < len(row) else ""
                 if self.headers[i] in LONG_TEXT_FIELDS:
-                    t = tk.Text(box, width=48, height=5, wrap=tk.WORD)
+                    t = tk.Text(box, width=44, height=5, wrap=tk.WORD)
                     t.insert("1.0", value)
                     t.grid(row=i, column=1, sticky=tk.EW, pady=1, padx=(6, 0))
                     self.detail_texts[i] = t
                 else:
                     var = tk.StringVar(value=value)
-                    e = ttk.Entry(box, textvariable=var, width=48)
+                    e = ttk.Entry(box, textvariable=var, width=44)
                     e.grid(row=i, column=1, sticky=tk.EW, pady=1, padx=(6, 0))
                     self.detail_entries[i] = var
             box.columnconfigure(1, weight=1)
