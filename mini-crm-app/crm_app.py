@@ -19,6 +19,17 @@ APP_TITLE = "Mini-CRM (Off Road Kids)"
 # Fest verdrahtete CRM-Datei (liegt neben der App; wird beim Start automatisch geladen)
 AUTO_FILE = "pr-kontakte-off-road-kids-mini-crm-aus-dem-posteingang.xlsx"
 
+# Legende als fester Text (Inhalt des Blatts "Legende")
+LEGEND_TEXT = """Kategorie: A = journalistische Anfrage/Redaktionskontakt; B = PR-relevanter Kontakt ohne direkte Anfrage
+Gattung / Gattungsdetail: Gattung = Hauptkategorie (Print, Radio, TV/Film, Online/Games, Podcast, Medien-Event, Medienhaus, Creator, CSR/Wirtschaft, Sport, Politik, Bildung/Wissenschaft, Kultur, Netzwerk, Fachverband, Fachmedium, Fachstelle, Dienstleister, Agentur, Messe, Verein); Gattungsdetail = Ausdifferenzierung (z. B. Frauenzeitschriften, Newsmagazin, Tageszeitung)
+Vertretenes Medium: Publikationsort der Person, wenn in Signatur/Mail belegt
+Kontaktweg: direkt = Person hat selbst ins Postfach geschrieben; interne Weiterleitung = Anfrage kam über Kolleg*innen; zitiert = Person nur in zitiertem Mailverkehr belegt
+Status: aktiv = laufender Austausch; einmalig = einzelner Kontakt; prüfen = Einordnung noch offen
+Mails im Posteingang: Anzahl zugeordneter Mails im Anfragen-Blatt; „–“ = keine eigene zugeordnete Mail
+Themenbezüge: Themen, für die sich die Person/das Medium nachweislich interessiert (aus Betreff/Text)
+E-Mail/Telefon/Mobil: Nur Werte aus Signaturen oder Mailtexten; keine recherchierten oder geratenen Angaben
+Adresse: Zerlegung der belegten Postanschrift. Adresszusatz nur für postalische Anmerkungen (z. B. c/o). Postfach = separate Postfachanschrift. Bemerkung zu Adresse = nicht postfähige Hinweise. Originalangabe bleibt in „Postanschrift (Original, wie belegt)“ erhalten."""
+
 # Lange Textfelder in der Detailansicht (mehrzeilig)
 LONG_TEXT_FIELDS = ["Notizen", "Anliegen (Beleg aus Mails)", "Themenbezüge",
                     "Textauszug (Anfang, gekürzt)", "Bemerkung zu Adresse",
@@ -69,12 +80,14 @@ class CrmApp(tk.Tk):
         self.sort_col = -1
         self.sort_reverse = False
         self.legend_rows: list[list[str]] = []
+        self._current_sheet = ""
         self.selected: set[int] = set()
         self.detail_mark_var = tk.BooleanVar(value=False)
 
         self._build_toolbar()
         self._build_main()
         self.bind("<Control-s>", lambda e: self.on_save())
+        self.protocol("WM_DELETE_WINDOW", self.on_close)
         self._auto_load()
 
     # ---------------------------------------------------------- Aufbau
@@ -84,7 +97,7 @@ class CrmApp(tk.Tk):
         ttk.Label(bar, text="Datei: " + AUTO_FILE).pack(side=tk.LEFT)
         ttk.Separator(bar, orient=tk.VERTICAL).pack(side=tk.LEFT, fill=tk.Y, padx=8)
         ttk.Button(bar, text="Speichern", command=self.on_save).pack(side=tk.LEFT, padx=4)
-        ttk.Button(bar, text="Speichern unter...", command=self.on_save_as).pack(side=tk.LEFT)
+        ttk.Button(bar, text="Speichern unter…", command=self.on_save_as).pack(side=tk.LEFT)
         ttk.Separator(bar, orient=tk.VERTICAL).pack(side=tk.LEFT, fill=tk.Y, padx=8)
         ttk.Label(bar, text="Blatt:").pack(side=tk.LEFT)
         self.sheet_var = tk.StringVar()
@@ -92,8 +105,8 @@ class CrmApp(tk.Tk):
         self.sheet_box.pack(side=tk.LEFT, padx=4)
         self.sheet_box.bind("<<ComboboxSelected>>", lambda e: self.on_sheet_change())
         ttk.Separator(bar, orient=tk.VERTICAL).pack(side=tk.LEFT, fill=tk.Y, padx=8)
-        ttk.Button(bar, text="Neuer Datensatz...", command=self.on_wizard).pack(side=tk.LEFT)
-        ttk.Button(bar, text="Feld hinzufuegen...", command=self.on_add_column).pack(side=tk.LEFT, padx=4)
+        ttk.Button(bar, text="Neuer Datensatz …", command=self.on_wizard).pack(side=tk.LEFT)
+        ttk.Button(bar, text="Feld hinzufügen …", command=self.on_add_column).pack(side=tk.LEFT, padx=4)
         ttk.Button(bar, text="CSV-Export...", command=self.on_export_csv).pack(side=tk.LEFT, padx=4)
         self.status = ttk.Label(bar, text="Keine Datei geladen.", anchor=tk.E)
         self.status.pack(side=tk.RIGHT)
@@ -131,7 +144,7 @@ class CrmApp(tk.Tk):
         self.filter_dynamic.pack(fill=tk.X, pady=4)
         ttk.Checkbutton(f, text="Nur mit E-Mail", variable=self.chk_email).pack(anchor=tk.W, pady=2)
         ttk.Checkbutton(f, text="Nur mit Adresse", variable=self.chk_addr).pack(anchor=tk.W, pady=2)
-        ttk.Button(f, text="Filter zuruecksetzen", command=self.on_reset_filter).pack(anchor=tk.W, pady=(10, 0))
+        ttk.Button(f, text="Filter zurücksetzen", command=self.on_reset_filter).pack(anchor=tk.W, pady=(10, 0))
         self.count_label = ttk.Label(f, text="")
         self.count_label.pack(anchor=tk.W, pady=(10, 0))
         self.legend_visible = tk.BooleanVar(value=False)
@@ -149,20 +162,9 @@ class CrmApp(tk.Tk):
             self.legend_frame.pack_forget()
 
     def _load_legend(self) -> None:
-        self.legend_rows = []
-        if not self.file_path or "Legende" not in self.sheet_names:
-            return
-        try:
-            data = crm_core.load_sheet(self.file_path, "Legende")
-            self.legend_rows = data["rows"]
-        except Exception:
-            self.legend_rows = []
         self.legend_text.config(state=tk.NORMAL)
         self.legend_text.delete("1.0", tk.END)
-        for row in self.legend_rows:
-            feld = row[0] if len(row) > 0 else ""
-            bed = row[1] if len(row) > 1 else ""
-            self.legend_text.insert(tk.END, f"{feld}: {bed}\n")
+        self.legend_text.insert(tk.END, LEGEND_TEXT)
         self.legend_text.config(state=tk.DISABLED)
 
     def _rebuild_filter_combos(self) -> None:
@@ -207,7 +209,7 @@ class CrmApp(tk.Tk):
         self.detail_canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
         vsb.pack(side=tk.RIGHT, fill=tk.Y)
         self.detail_empty = ttk.Label(self.detail_inner,
-                                      text="Datensatz in der Mitte auswaehlen.")
+                                      text="Datensatz in der Mitte auswählen.")
         self.detail_entries: dict[int, tk.StringVar] = {}
         self.detail_texts: dict[int, tk.Text] = {}
 
@@ -237,7 +239,7 @@ class CrmApp(tk.Tk):
 
     def on_open(self) -> None:
         path = filedialog.askopenfilename(
-            title="CRM-Datei oeffnen",
+            title="CRM-Datei öffnen",
             filetypes=[("Excel-Dateien", "*.xlsx"), ("Alle Dateien", "*.*")])
         if not path:
             return
@@ -274,8 +276,9 @@ class CrmApp(tk.Tk):
                 v.set("(alle)")
             self._rebuild_filter_combos()
             self._load_legend()
+            self._current_sheet = sheet
             self.apply_filter()
-            self._set_status(f"{len(self.rows)} Datensaetze geladen ({sheet}).")
+            self._set_status(f"{len(self.rows)} Datensätze geladen ({sheet}).")
 
     def on_save(self) -> None:
         if not self.file_path:
@@ -323,8 +326,11 @@ class CrmApp(tk.Tk):
                     row.insert(idx, "")
 
     def on_sheet_change(self) -> None:
+        if not self._prompt_detail_changes():
+            self.sheet_var.set(self._current_sheet)
+            return
         if self.dirty and not messagebox.askyesno(
-                "Aenderungen verwerfen?", "Ungespeicherte Aenderungen gehen verloren. Trotzdem wechseln?"):
+                "Änderungen verwerfen?", "Ungespeicherte Änderungen gehen verloren. Trotzdem wechseln?"):
             return
         self.load_sheet(self.sheet_var.get())
 
@@ -360,7 +366,7 @@ class CrmApp(tk.Tk):
             self.filtered.append(i)
         self._sort_filtered()
         self.refresh_tree()
-        self.count_label.config(text=f"{len(self.filtered)} von {len(self.rows)} Datensaetzen")
+        self.count_label.config(text=f"{len(self.filtered)} von {len(self.rows)} Datensätzen")
 
     def _sort_filtered(self) -> None:
         if 0 <= self.sort_col < len(self.headers):
@@ -431,12 +437,60 @@ class CrmApp(tk.Tk):
         self.refresh_tree()
 
     # ---------------------------------------------------------- Detail
+    def _detail_has_changes(self) -> bool:
+        if self.detail_index is None or self.detail_index >= len(self.rows):
+            return False
+        row = self.rows[self.detail_index]
+        for i, var in self.detail_entries.items():
+            if var.get() != (row[i] if i < len(row) else ""):
+                return True
+        for i, t in self.detail_texts.items():
+            if t.get("1.0", "end-1c") != (row[i] if i < len(row) else ""):
+                return True
+        return False
+
+    def _prompt_detail_changes(self) -> bool:
+        """Fragt bei ungespeicherten Detail-Aenderungen nach. True = Verlassen erlaubt."""
+        if not self._detail_has_changes():
+            return True
+        ans = messagebox.askyesnocancel(
+            "Ungespeicherte Änderungen",
+            "Änderungen am Datensatz übernehmen und speichern?",
+            parent=self)
+        if ans is None:
+            return False
+        if ans:
+            self._commit_detail()
+            self.on_save()
+        else:
+            self._render_detail()
+        return True
+
     def on_select(self) -> None:
         sel = self.tree.selection()
         if not sel:
             return
-        self.detail_index = int(sel[0])
+        new = int(sel[0])
+        if new == self.detail_index:
+            return
+        if not self._prompt_detail_changes():
+            if self.detail_index is not None and self.tree.exists(str(self.detail_index)):
+                self.tree.selection_set(str(self.detail_index))
+            return
+        self.detail_index = new
         self._render_detail()
+
+    def on_close(self) -> None:
+        if not self._prompt_detail_changes():
+            return
+        if self.dirty:
+            ans = messagebox.askyesnocancel("Ungespeicherte Änderungen",
+                                            "Vor dem Beenden speichern?", parent=self)
+            if ans is None:
+                return
+            if ans:
+                self.on_save()
+        self.destroy()
 
     def _sections_for_headers(self) -> list[tuple[str, list[int]]]:
         assigned: dict[int, str] = {}
@@ -458,7 +512,7 @@ class CrmApp(tk.Tk):
         self.detail_entries.clear()
         self.detail_texts.clear()
         if self.detail_index is None or self.detail_index >= len(self.rows):
-            ttk.Label(self.detail_inner, text="Datensatz in der Mitte auswaehlen.").pack(anchor=tk.W)
+            ttk.Label(self.detail_inner, text="Datensatz in der Mitte auswählen.").pack(anchor=tk.W)
             return
         row = self.rows[self.detail_index]
         vor = row[self.headers.index("Vorname")] if "Vorname" in self.headers else ""
@@ -468,10 +522,10 @@ class CrmApp(tk.Tk):
         head = ttk.Label(self.detail_inner, text=head_text,
                          font=("TkDefaultFont", 12, "bold"))
         head.pack(anchor=tk.W, pady=(0, 6))
-        ttk.Button(self.detail_inner, text="Bei Google recherchieren...",
+        ttk.Button(self.detail_inner, text="Bei Google recherchieren …",
                    command=lambda: self.on_google_search()).pack(anchor=tk.W, pady=(0, 6))
         self.detail_mark_var.set(self.detail_index in self.selected)
-        ttk.Checkbutton(self.detail_inner, text=" Fuer CSV-Export vormerken",
+        ttk.Checkbutton(self.detail_inner, text=" Für CSV-Export vormerken",
                         variable=self.detail_mark_var,
                         command=self.on_toggle_detail_mark).pack(anchor=tk.W, pady=(0, 6))
         for title, idxs in self._sections_for_headers():
@@ -493,9 +547,9 @@ class CrmApp(tk.Tk):
             box.columnconfigure(1, weight=1)
         btns = ttk.Frame(self.detail_inner)
         btns.pack(fill=tk.X, pady=8)
-        ttk.Button(btns, text="Aenderungen uebernehmen", command=self._commit_detail).pack(side=tk.LEFT)
+        ttk.Button(btns, text="Änderungen übernehmen", command=self._commit_detail).pack(side=tk.LEFT)
         ttk.Button(btns, text="Verwerfen", command=self._render_detail).pack(side=tk.LEFT, padx=4)
-        ttk.Button(btns, text="Datensatz loeschen", command=self.on_delete_row).pack(side=tk.LEFT, padx=4)
+        ttk.Button(btns, text="Datensatz löschen", command=self.on_delete_row).pack(side=tk.LEFT, padx=4)
 
     def on_toggle_detail_mark(self) -> None:
         if self.detail_index is None:
@@ -517,7 +571,7 @@ class CrmApp(tk.Tk):
             self.rows[self.detail_index][i] = t.get("1.0", "end-1c")
         self.dirty = True
         self.refresh_tree()
-        self._set_status("Aenderungen uebernommen (noch nicht gespeichert - Strg+S).")
+        self._set_status("Änderungen übernommen (noch nicht gespeichert – Strg+S).")
 
     def on_google_search(self) -> None:
         import webbrowser
@@ -540,9 +594,9 @@ class CrmApp(tk.Tk):
         targets = [int(iid) for iid in self.tree.selection()] or (
             [self.detail_index] if self.detail_index is not None else [])
         if not targets:
-            messagebox.showinfo("Loeschen", "Bitte zuerst Datensaetze markieren.")
+            messagebox.showinfo("Löschen", "Bitte zuerst Datensätze markieren.")
             return
-        if not messagebox.askyesno("Loeschen", f"{len(targets)} Datensatz/Datensaetze wirklich loeschen?"):
+        if not messagebox.askyesno("Löschen", f"{len(targets)} Datensatz/Datensätze wirklich löschen?"):
             return
         for i in sorted(targets, reverse=True):
             del self.rows[i]
@@ -553,7 +607,7 @@ class CrmApp(tk.Tk):
         self._render_detail()
 
     def on_add_column(self) -> None:
-        name = simpledialog.askstring("Feld hinzufuegen", "Name des neuen Feldes:", parent=self)
+        name = simpledialog.askstring("Feld hinzufügen", "Name des neuen Feldes:", parent=self)
         if not name or not name.strip():
             return
         name = name.strip()
@@ -571,7 +625,7 @@ class CrmApp(tk.Tk):
     # ---------------------------------------------------------- Assistent
     def on_wizard(self) -> None:
         if not self.headers:
-            messagebox.showinfo("Assistent", "Bitte zuerst eine Datei oeffnen.")
+            messagebox.showinfo("Assistent", "Bitte zuerst eine Datei öffnen.")
             return
         steps = [(title, idxs) for title, idxs in self._sections_for_headers() if title != SONSTIGES]
         rest = [i for i in range(len(self.headers))
@@ -604,7 +658,7 @@ class CrmApp(tk.Tk):
             nav = ttk.Frame(dlg, padding=12)
             nav.pack(fill=tk.X, side=tk.BOTTOM)
             if state["step"] > 0:
-                ttk.Button(nav, text="Zurueck", command=lambda: step(-1)).pack(side=tk.LEFT)
+                ttk.Button(nav, text="Zurück", command=lambda: step(-1)).pack(side=tk.LEFT)
             if state["step"] < len(steps) - 1:
                 ttk.Button(nav, text="Weiter", command=lambda: step(1)).pack(side=tk.RIGHT)
             else:
@@ -625,7 +679,7 @@ class CrmApp(tk.Tk):
             self.detail_index = len(self.rows) - 1
             self.tree.selection_set(str(self.detail_index))
             self._render_detail()
-            self._set_status("Neuer Datensatz angelegt (noch nicht gespeichert - Strg+S).")
+            self._set_status("Neuer Datensatz angelegt (noch nicht gespeichert – Strg+S).")
 
         render_step()
 
@@ -641,7 +695,7 @@ class CrmApp(tk.Tk):
         dlg.transient(self)
         dlg.grab_set()
 
-        ttk.Label(dlg, text="Empfaenger:").pack(anchor=tk.W, padx=10, pady=(10, 2))
+        ttk.Label(dlg, text="Empfänger:").pack(anchor=tk.W, padx=10, pady=(10, 2))
         scope = tk.StringVar(value="filtered")
         ttk.Radiobutton(dlg, text=f"Alle gefilterten ({len(self.filtered)})",
                         variable=scope, value="filtered").pack(anchor=tk.W, padx=20)
@@ -680,7 +734,7 @@ class CrmApp(tk.Tk):
         def do_export() -> None:
             cols = [i for i, v in enumerate(col_vars) if v.get()]
             if not cols:
-                messagebox.showwarning("CSV-Export", "Mindestens ein Feld auswaehlen.")
+                messagebox.showwarning("CSV-Export", "Mindestens ein Feld auswählen.")
                 return
             s = scope.get()
             if s == "selected" and not selected:
