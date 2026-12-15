@@ -103,6 +103,45 @@ def save_sheet(path: str, sheet: str, headers: Sequence[str], rows: Sequence[Seq
     wb.close()
 
 
+DEFAULT_FIELD_CONFIG = {
+    "Anrede": {"type": "dropdown", "values": ["Frau", "Herr", "Divers", "keine Anrede"]},
+    "Titel": {"type": "text", "values": []},
+    "Kategorie": {"type": "dropdown", "values": ["A", "B"]},
+    "Gattung": {"type": "dropdown", "values": ["Print", "Radio", "TV/Film", "Online/Games", "Podcast",
+                                                 "Medien-Event", "Medienhaus", "Creator", "CSR/Wirtschaft",
+                                                 "Sport", "Politik", "Bildung/Wissenschaft", "Kultur",
+                                                 "Netzwerk", "Fachverband", "Fachmedium", "Fachstelle",
+                                                 "Dienstleister", "Agentur", "Messe", "Verein"]},
+    "Status": {"type": "dropdown", "values": ["aktiv", "einmalig", "prüfen"]},
+    "Kontaktweg": {"type": "dropdown", "values": ["direkt", "interne Weiterleitung", "zitiert"]},
+    "Telefon": {"type": "phone", "values": []},
+    "Mobil": {"type": "phone", "values": []},
+    "E-Mail": {"type": "email", "values": []},
+}
+
+FIELD_CONFIG_FILE = "feldconfig.json"
+
+
+def load_field_config(path: str) -> dict:
+    """Laedt die Feld-Konfiguration; unbekannte Felder bekommen den Default."""
+    import json
+    cfg = {k: dict(v) for k, v in DEFAULT_FIELD_CONFIG.items()}
+    try:
+        with open(path, encoding="utf-8") as f:
+            user = json.load(f)
+        for k, v in user.items():
+            cfg[k] = {"type": v.get("type", "text"), "values": list(v.get("values", []))}
+    except (OSError, ValueError):
+        pass
+    return cfg
+
+
+def save_field_config(path: str, cfg: dict) -> None:
+    import json
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(cfg, f, ensure_ascii=False, indent=2)
+
+
 def export_csv(path: str, headers: Sequence[str], rows: Sequence[Sequence[str]],
                columns: Optional[Sequence[int]] = None,
                delimiter: str = ";", bom: bool = True) -> int:
