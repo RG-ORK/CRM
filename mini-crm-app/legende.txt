@@ -1,0 +1,9 @@
+Kategorie: A = journalistische Anfrage/Redaktionskontakt; B = PR-relevanter Kontakt ohne direkte Anfrage
+Gattung / Gattungsdetail: Gattung = Hauptkategorie (Print, Radio, TV/Film, Online/Games, Podcast, Medien-Event, Medienhaus, Creator, CSR/Wirtschaft, Sport, Politik, Bildung/Wissenschaft, Kultur, Netzwerk, Fachverband, Fachmedium, Fachstelle, Dienstleister, Agentur, Messe, Verein); Gattungsdetail = Ausdifferenzierung (z. B. Frauenzeitschriften, Newsmagazin, Tageszeitung)
+Vertretenes Medium: Publikationsort der Person, wenn in Signatur/Mail belegt
+Kontaktweg: direkt = Person hat selbst ins Postfach geschrieben; interne Weiterleitung = Anfrage kam über Kolleg*innen; zitiert = Person nur in zitiertem Mailverkehr belegt
+Status: aktiv = laufender Austausch; einmalig = einzelner Kontakt; prüfen = Einordnung noch offen
+Mails im Posteingang: Anzahl zugeordneter Mails im Anfragen-Blatt; „–“ = keine eigene zugeordnete Mail
+Themenbezüge: Themen, für die sich die Person/das Medium nachweislich interessiert (aus Betreff/Text)
+E-Mail/Telefon/Mobil: Nur Werte aus Signaturen oder Mailtexten; keine recherchierten oder geratenen Angaben
+Adresse: Zerlegung der belegten Postanschrift. Adresszusatz nur für postalische Anmerkungen (z. B. c/o). Postfach = separate Postfachanschrift. Bemerkung zu Adresse = nicht postfähige Hinweise. Originalangabe bleibt in „Postanschrift (Original, wie belegt)“ erhalten.
