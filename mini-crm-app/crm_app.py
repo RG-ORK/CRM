@@ -32,8 +32,10 @@ Adresse: Zerlegung der belegten Postanschrift. Adresszusatz nur für postalische
 
 # Lange Textfelder in der Detailansicht (mehrzeilig)
 LONG_TEXT_FIELDS = ["Notizen", "Anliegen (Beleg aus Mails)", "Themenbezüge",
-                    "Textauszug (Anfang, gekürzt)", "Bemerkung zu Adresse",
-                    "Postanschrift (Original, wie belegt)"]
+                    "Textauszug (Anfang, gekürzt)", "Bemerkung zu Adresse"]
+
+# Legende-Datei neben der App (wird bei Bedarf aus LEGEND_TEXT vorbelegt)
+LEGEND_FILE = "legende.txt"
 
 # Feldgruppen fuer Detailansicht und Assistenten
 SECTIONS = [
@@ -42,8 +44,8 @@ SECTIONS = [
                     "Gattungsdetail", "Kontakttyp", "Vertretenes Medium", "Status",
                     "Nr.", "Absender", "Zugeordneter Kontakt", "Betreff"]),
     ("Kontakt", ["E-Mail", "Telefon", "Mobil", "Kontaktweg"]),
-    ("Adresse", ["Postanschrift (Original, wie belegt)", "Postanschrift", "Straße & Nr.",
-                 "Adresszusatz", "PLZ", "Ort", "Postfach", "Bemerkung zu Adresse"]),
+    ("Adresse", ["Straße & Nr.", "Adresszusatz", "PLZ", "Ort",
+                 "Postfach", "Bemerkung zu Adresse"]),
     ("Inhalt", ["Themenbezüge", "Anliegen (Beleg aus Mails)", "Textauszug (Anfang, gekürzt)",
                 "Mails im Posteingang", "Notizen"]),
 ]
@@ -148,12 +150,22 @@ class CrmApp(tk.Tk):
         self.count_label = ttk.Label(f, text="")
         self.count_label.pack(anchor=tk.W, pady=(10, 0))
         self.legend_visible = tk.BooleanVar(value=False)
-        ttk.Checkbutton(f, text="Legende anzeigen", variable=self.legend_visible,
-                        command=self._toggle_legend).pack(anchor=tk.W, pady=(10, 0))
+        self.legend_edit = tk.BooleanVar(value=False)
+        row = ttk.Frame(f)
+        row.pack(anchor=tk.W, pady=(10, 0))
+        ttk.Checkbutton(row, text="Legende anzeigen", variable=self.legend_visible,
+                        command=self._toggle_legend).pack(side=tk.LEFT)
+        ttk.Checkbutton(row, text="bearbeiten", variable=self.legend_edit,
+                        command=self._toggle_legend_edit).pack(side=tk.LEFT, padx=6)
         self.legend_frame = ttk.Frame(f)
-        self.legend_text = tk.Text(self.legend_frame, width=30, height=10, wrap=tk.WORD,
+        self.legend_text = tk.Text(self.legend_frame, width=34, height=14, wrap=tk.WORD,
                                    state=tk.DISABLED)
+        self.legend_text.tag_configure("feld", font=("TkDefaultFont", 9, "bold"))
+        self.legend_text.tag_configure("trenner", foreground="#999999")
         self.legend_text.pack(fill=tk.BOTH, expand=True)
+        self.legend_save_btn = ttk.Button(self.legend_frame, text="Legende speichern",
+                                          command=self._save_legend)
+        self.legend_text.bind("<KeyRelease>", lambda e: None)
 
     def _toggle_legend(self) -> None:
         if self.legend_visible.get():
@@ -161,11 +173,58 @@ class CrmApp(tk.Tk):
         else:
             self.legend_frame.pack_forget()
 
+    def _toggle_legend_edit(self) -> None:
+        if self.legend_edit.get():
+            self.legend_text.config(state=tk.NORMAL)
+            self.legend_save_btn.pack(fill=tk.X, pady=2)
+        else:
+            self.legend_text.config(state=tk.DISABLED)
+            self.legend_save_btn.pack_forget()
+
+    def _legend_source(self) -> str:
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), LEGEND_FILE)
+        if os.path.exists(path):
+            with open(path, encoding="utf-8") as f:
+                return f.read()
+        return LEGEND_TEXT
+
+    def _save_legend(self) -> None:
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), LEGEND_FILE)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(self.legend_text.get("1.0", "end-1c"))
+        self._set_status("Legende gespeichert (legende.txt).")
+
     def _load_legend(self) -> None:
         self.legend_text.config(state=tk.NORMAL)
         self.legend_text.delete("1.0", tk.END)
-        self.legend_text.insert(tk.END, LEGEND_TEXT)
-        self.legend_text.config(state=tk.DISABLED)
+        for line in self._legend_source().splitlines():
+            if not line.strip():
+                continue
+            if ":" in line:
+                feld, rest = line.split(":", 1)
+                self.legend_text.insert(tk.END, feld + ":", "feld")
+                self.legend_text.insert(tk.END, rest + "\n")
+            else:
+                self.legend_text.insert(tk.END, line + "\n")
+            self.legend_text.insert(tk.END, "─" * 30 + "\n", "trenner")
+        if not self.legend_edit.get():
+            self.legend_text.config(state=tk.DISABLED)
+
+    def _legend_entry(self, field: str) -> str | None:
+        for line in self._legend_source().splitlines():
+            if ":" not in line:
+                continue
+            key = line.split(":", 1)[0]
+            if field.lower() in key.lower() or key.lower() in field.lower():
+                return line.strip()
+        return None
+
+    def on_info(self, field: str) -> None:
+        entry = self._legend_entry(field)
+        if entry:
+            messagebox.showinfo(field, entry, parent=self)
+        else:
+            messagebox.showinfo(field, "Kein Legenden-Eintrag vorhanden.", parent=self)
 
     def _rebuild_filter_combos(self) -> None:
         for w in self.filter_dynamic.winfo_children():
@@ -174,7 +233,12 @@ class CrmApp(tk.Tk):
         for field in FILTER_FIELDS:
             if field not in self.headers:
                 continue
-            ttk.Label(self.filter_dynamic, text=f"{field}:").pack(anchor=tk.W, pady=(6, 0))
+            lrow = ttk.Frame(self.filter_dynamic)
+            lrow.pack(fill=tk.X, pady=(6, 0))
+            ttk.Label(lrow, text=f"{field}:").pack(side=tk.LEFT)
+            if self._legend_entry(field):
+                ttk.Button(lrow, text="ⓘ", width=2,
+                           command=lambda f=field: self.on_info(f)).pack(side=tk.LEFT, padx=4)
             values = sorted({row[self.headers.index(field)] for row in self.rows
                              if row[self.headers.index(field)]})
             combo = ttk.Combobox(self.filter_dynamic, textvariable=self.filter_vars[field],
@@ -346,7 +410,7 @@ class CrmApp(tk.Tk):
         term = self.search_var.get().strip().lower()
         active = {f: v.get() for f, v in self.filter_vars.items() if v.get() != "(alle)"}
         email_idx = self.headers.index("E-Mail") if "E-Mail" in self.headers else -1
-        addr_names = ["Postanschrift (Original, wie belegt)", "Postanschrift", "PLZ", "Ort"]
+        addr_names = ["Straße & Nr.", "PLZ", "Ort", "Postfach"]
         addr_idx = [self.headers.index(n) for n in addr_names if n in self.headers]
         self.filtered = []
         for i, row in enumerate(self.rows):
@@ -532,7 +596,12 @@ class CrmApp(tk.Tk):
             box = ttk.LabelFrame(self.detail_inner, text=title, padding=6)
             box.pack(fill=tk.X, pady=4)
             for i in idxs:
-                ttk.Label(box, text=self.headers[i], width=28, anchor=tk.W).grid(row=i, column=0, sticky=tk.NW, pady=1)
+                lcell = ttk.Frame(box)
+                lcell.grid(row=i, column=0, sticky=tk.NW, pady=1)
+                ttk.Label(lcell, text=self.headers[i], width=26, anchor=tk.W).pack(side=tk.LEFT)
+                if self._legend_entry(self.headers[i]):
+                    ttk.Button(lcell, text="ⓘ", width=2,
+                               command=lambda f=self.headers[i]: self.on_info(f)).pack(side=tk.LEFT, padx=2)
                 value = row[i] if i < len(row) else ""
                 if self.headers[i] in LONG_TEXT_FIELDS:
                     t = tk.Text(box, width=60, height=5, wrap=tk.WORD)
@@ -583,7 +652,7 @@ class CrmApp(tk.Tk):
             return row[self.headers.index(name)] if name in self.headers and self.headers.index(name) < len(row) else ""
         parts = [p for p in [g("Vorname"), g("Nachname"), g("Organisation")] if p]
         addr_idx = [self.headers.index(n) for n in
-                    ["Postanschrift (Original, wie belegt)", "Straße & Nr.", "PLZ", "Ort"] if n in self.headers]
+                    ["Straße & Nr.", "PLZ", "Ort"] if n in self.headers]
         has_addr = any(row[j] for j in addr_idx if j < len(row))
         query = " ".join(parts)
         if not has_addr:
