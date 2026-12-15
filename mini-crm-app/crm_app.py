@@ -68,7 +68,11 @@ class CrmApp(tk.Tk):
     def __init__(self) -> None:
         super().__init__()
         self.title(APP_TITLE)
-        self.geometry("1400x760")
+        sw = self.winfo_screenwidth()
+        sh = self.winfo_screenheight()
+        w = min(1400, sw - 20)
+        h = min(760, sh - 60)
+        self.geometry(f"{max(w, 1000)}x{max(h, 560)}")
         self.minsize(1000, 560)
         try:
             self.state("zoomed")  # maximiert starten (kein Vollbild)
