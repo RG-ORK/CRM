@@ -1,14 +1,8 @@
 #!/usr/bin/env python3
 """Mini-CRM-App fuer Windows (Tkinter + openpyxl).
 
-Aufgaben:
-- CRM-XLSX-Datei laden und bearbeiten (Blatt "Kontakte" bzw. "Anfragen")
-- Zeilen hinzufuegen/loeschen, Zellen bearbeiten
-- Zusaetzliche Felder (Spalten) ergaenzen
-- Ausgewaehlte/gefilterte Datensaetze als CSV exportieren (Serienmails/-briefe)
-
-Start unter Windows: Doppelklick auf start.bat oder
-    python crm_app.py
+Layout: links Filter/Suchmaske, Mitte Ergebnisliste, rechts editierbare
+Detailansicht. Zusaetzlich: Datensatz-Assistent und CSV-Export.
 Voraussetzung: Python 3.10+ mit `pip install openpyxl`.
 """
 
@@ -22,83 +16,156 @@ import crm_core
 
 APP_TITLE = "Mini-CRM (Off Road Kids)"
 
+# Feldgruppen fuer Detailansicht und Assistenten
+SECTIONS = [
+    ("Stammdaten", ["Name", "Organisation", "Rolle/Funktion", "Kategorie", "Gattung",
+                    "Gattungsdetail", "Kontakttyp", "Vertretenes Medium", "Status",
+                    "Nr.", "Absender", "Zugeordneter Kontakt", "Betreff"]),
+    ("Kontakt", ["E-Mail", "Telefon", "Mobil", "Kontaktweg"]),
+    ("Adresse", ["Postanschrift (Original, wie belegt)", "Postanschrift", "Straße & Nr.",
+                 "Adresszusatz", "PLZ", "Ort", "Postfach", "Bemerkung zu Adresse"]),
+    ("Inhalt", ["Themenbezüge", "Anliegen (Beleg aus Mails)", "Textauszug (Anfang, gekürzt)",
+                "Mails im Posteingang", "Notizen"]),
+]
+SONSTIGES = "Sonstiges"
+
+# Spalten, die in der Ergebnisliste angezeigt werden (bevorzugt)
+PREFERRED_LIST_COLS = ["Kategorie", "Name", "Organisation", "Vertretenes Medium",
+                       "E-Mail", "Status", "Absender", "Betreff"]
+
+# Filterbare Dropdown-Felder
+FILTER_FIELDS = ["Kategorie", "Gattung", "Kontakttyp", "Status"]
+
 
 class CrmApp(tk.Tk):
     def __init__(self) -> None:
         super().__init__()
         self.title(APP_TITLE)
-        self.geometry("1200x640")
-        self.minsize(900, 480)
+        self.geometry("1400x760")
+        self.minsize(1000, 560)
 
         self.file_path: str | None = None
         self.sheet_names: list[str] = []
         self.headers: list[str] = []
-        self.rows: list[list[str]] = []          # alle Datenzeilen
-        self.filtered: list[int] = []            # Indizes sichtbarer Zeilen
+        self.rows: list[list[str]] = []
+        self.filtered: list[int] = []
         self.header_row = 1
         self.dirty = False
+        self.detail_index: int | None = None
+        self.sort_col = -1
+        self.sort_reverse = False
 
-        self._build_widgets()
-        self._bind_shortcuts()
-
-    # ---------------------------------------------------------- Aufbau
-    def _build_widgets(self) -> None:
-        top = ttk.Frame(self, padding=6)
-        top.pack(side=tk.TOP, fill=tk.X)
-
-        ttk.Button(top, text="Datei oeffnen...", command=self.on_open).pack(side=tk.LEFT)
-        ttk.Button(top, text="Speichern", command=self.on_save).pack(side=tk.LEFT, padx=(4, 0))
-        ttk.Button(top, text="Speichern unter...", command=self.on_save_as).pack(side=tk.LEFT, padx=(4, 0))
-        ttk.Separator(top, orient=tk.VERTICAL).pack(side=tk.LEFT, fill=tk.Y, padx=8)
-        ttk.Label(top, text="Blatt:").pack(side=tk.LEFT)
-        self.sheet_var = tk.StringVar()
-        self.sheet_box = ttk.Combobox(top, textvariable=self.sheet_var, state="readonly", width=14)
-        self.sheet_box.pack(side=tk.LEFT, padx=(4, 8))
-        self.sheet_box.bind("<<ComboboxSelected>>", lambda e: self.on_sheet_change())
-
-        ttk.Label(top, text="Suche:").pack(side=tk.LEFT)
-        self.search_var = tk.StringVar()
-        self.search_var.trace_add("write", lambda *a: self.apply_filter())
-        ttk.Entry(top, textvariable=self.search_var, width=28).pack(side=tk.LEFT, padx=(4, 8))
-        ttk.Button(top, text="Filter zuruecksetzen", command=self.on_reset_filter).pack(side=tk.LEFT)
-
-        mid = ttk.Frame(self, padding=(6, 0, 6, 0))
-        mid.pack(side=tk.TOP, fill=tk.BOTH, expand=True)
-
-        self.tree = ttk.Treeview(mid, show="headings", selectmode="extended")
-        vsb = ttk.Scrollbar(mid, orient=tk.VERTICAL, command=self.tree.yview)
-        hsb = ttk.Scrollbar(mid, orient=tk.HORIZONTAL, command=self.tree.xview)
-        self.tree.configure(yscrollcommand=vsb.set, xscrollcommand=hsb.set)
-        self.tree.grid(row=0, column=0, sticky="nsew")
-        vsb.grid(row=0, column=1, sticky="ns")
-        hsb.grid(row=1, column=0, sticky="ew")
-        mid.rowconfigure(0, weight=1)
-        mid.columnconfigure(0, weight=1)
-        self.tree.bind("<Double-1>", self.on_double_click)
-
-        bottom = ttk.Frame(self, padding=6)
-        bottom.pack(side=tk.BOTTOM, fill=tk.X)
-        ttk.Button(bottom, text="Zeile hinzufuegen", command=self.on_add_row).pack(side=tk.LEFT)
-        ttk.Button(bottom, text="Zeile loeschen", command=self.on_delete_row).pack(side=tk.LEFT, padx=4)
-        ttk.Separator(bottom, orient=tk.VERTICAL).pack(side=tk.LEFT, fill=tk.Y, padx=8)
-        ttk.Button(bottom, text="Feld hinzufuegen...", command=self.on_add_column).pack(side=tk.LEFT)
-        ttk.Button(bottom, text="Feld entfernen", command=self.on_remove_column).pack(side=tk.LEFT, padx=4)
-        ttk.Separator(bottom, orient=tk.VERTICAL).pack(side=tk.LEFT, fill=tk.Y, padx=8)
-        ttk.Button(bottom, text="CSV-Export...", command=self.on_export_csv).pack(side=tk.LEFT)
-        self.status = ttk.Label(bottom, text="Keine Datei geladen.", anchor=tk.E)
-        self.status.pack(side=tk.RIGHT)
-
-    def _bind_shortcuts(self) -> None:
+        self._build_toolbar()
+        self._build_main()
         self.bind("<Control-s>", lambda e: self.on_save())
         self.bind("<Control-o>", lambda e: self.on_open())
-        self.bind("<Delete>", lambda e: self.on_delete_row())
+
+    # ---------------------------------------------------------- Aufbau
+    def _build_toolbar(self) -> None:
+        bar = ttk.Frame(self, padding=6)
+        bar.pack(side=tk.TOP, fill=tk.X)
+        ttk.Button(bar, text="Datei oeffnen...", command=self.on_open).pack(side=tk.LEFT)
+        ttk.Button(bar, text="Speichern", command=self.on_save).pack(side=tk.LEFT, padx=4)
+        ttk.Button(bar, text="Speichern unter...", command=self.on_save_as).pack(side=tk.LEFT)
+        ttk.Separator(bar, orient=tk.VERTICAL).pack(side=tk.LEFT, fill=tk.Y, padx=8)
+        ttk.Label(bar, text="Blatt:").pack(side=tk.LEFT)
+        self.sheet_var = tk.StringVar()
+        self.sheet_box = ttk.Combobox(bar, textvariable=self.sheet_var, state="readonly", width=14)
+        self.sheet_box.pack(side=tk.LEFT, padx=4)
+        self.sheet_box.bind("<<ComboboxSelected>>", lambda e: self.on_sheet_change())
+        ttk.Separator(bar, orient=tk.VERTICAL).pack(side=tk.LEFT, fill=tk.Y, padx=8)
+        ttk.Button(bar, text="Neuer Datensatz...", command=self.on_wizard).pack(side=tk.LEFT)
+        ttk.Button(bar, text="Feld hinzufuegen...", command=self.on_add_column).pack(side=tk.LEFT, padx=4)
+        ttk.Button(bar, text="CSV-Export...", command=self.on_export_csv).pack(side=tk.LEFT, padx=4)
+        self.status = ttk.Label(bar, text="Keine Datei geladen.", anchor=tk.E)
+        self.status.pack(side=tk.RIGHT)
+
+    def _build_main(self) -> None:
+        paned = ttk.PanedWindow(self, orient=tk.HORIZONTAL)
+        paned.pack(fill=tk.BOTH, expand=True, padx=6, pady=6)
+        self.filter_frame = ttk.Frame(paned, padding=6)
+        self.list_frame = ttk.Frame(paned, padding=6)
+        self.detail_frame = ttk.Frame(paned, padding=6)
+        paned.add(self.filter_frame, weight=1)
+        paned.add(self.list_frame, weight=3)
+        paned.add(self.detail_frame, weight=3)
+        self._build_filters()
+        self._build_list()
+        self._build_detail()
+
+    def _build_filters(self) -> None:
+        f = self.filter_frame
+        ttk.Label(f, text="Suche & Filter", font=("TkDefaultFont", 11, "bold")).pack(anchor=tk.W)
+        ttk.Label(f, text="Freitext (alle Felder):").pack(anchor=tk.W, pady=(8, 0))
+        self.search_var = tk.StringVar()
+        self.search_var.trace_add("write", lambda *a: self.apply_filter())
+        ttk.Entry(f, textvariable=self.search_var, width=26).pack(fill=tk.X)
+        self.filter_combos: dict[str, ttk.Combobox] = {}
+        self.filter_vars: dict[str, tk.StringVar] = {}
+        for field in FILTER_FIELDS:
+            self.filter_vars[field] = tk.StringVar(value="(alle)")
+            self.filter_vars[field].trace_add("write", lambda *a: self.apply_filter())
+        self.chk_email = tk.BooleanVar(value=False)
+        self.chk_email.trace_add("write", lambda *a: self.apply_filter())
+        self.chk_addr = tk.BooleanVar(value=False)
+        self.chk_addr.trace_add("write", lambda *a: self.apply_filter())
+        self.filter_dynamic = ttk.Frame(f)
+        self.filter_dynamic.pack(fill=tk.X, pady=4)
+        ttk.Checkbutton(f, text="Nur mit E-Mail", variable=self.chk_email).pack(anchor=tk.W, pady=2)
+        ttk.Checkbutton(f, text="Nur mit Adresse", variable=self.chk_addr).pack(anchor=tk.W, pady=2)
+        ttk.Button(f, text="Filter zuruecksetzen", command=self.on_reset_filter).pack(anchor=tk.W, pady=(10, 0))
+        self.count_label = ttk.Label(f, text="")
+        self.count_label.pack(anchor=tk.W, pady=(10, 0))
+
+    def _rebuild_filter_combos(self) -> None:
+        for w in self.filter_dynamic.winfo_children():
+            w.destroy()
+        self.filter_combos.clear()
+        for field in FILTER_FIELDS:
+            if field not in self.headers:
+                continue
+            ttk.Label(self.filter_dynamic, text=f"{field}:").pack(anchor=tk.W, pady=(6, 0))
+            values = sorted({row[self.headers.index(field)] for row in self.rows
+                             if row[self.headers.index(field)]})
+            combo = ttk.Combobox(self.filter_dynamic, textvariable=self.filter_vars[field],
+                                 values=["(alle)"] + values, state="readonly", width=24)
+            combo.pack(fill=tk.X)
+            combo.bind("<<ComboboxSelected>>", lambda e: self.apply_filter())
+            self.filter_combos[field] = combo
+
+    def _build_list(self) -> None:
+        f = self.list_frame
+        ttk.Label(f, text="Ergebnisse", font=("TkDefaultFont", 11, "bold")).pack(anchor=tk.W)
+        self.tree = ttk.Treeview(f, show="headings", selectmode="extended")
+        vsb = ttk.Scrollbar(f, orient=tk.VERTICAL, command=self.tree.yview)
+        hsb = ttk.Scrollbar(f, orient=tk.HORIZONTAL, command=self.tree.xview)
+        self.tree.configure(yscrollcommand=vsb.set, xscrollcommand=hsb.set)
+        self.tree.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        vsb.pack(side=tk.RIGHT, fill=tk.Y)
+        hsb.pack(side=tk.BOTTOM, fill=tk.X)
+        self.tree.bind("<<TreeviewSelect>>", lambda e: self.on_select())
+
+    def _build_detail(self) -> None:
+        f = self.detail_frame
+        ttk.Label(f, text="Details", font=("TkDefaultFont", 11, "bold")).pack(anchor=tk.W)
+        self.detail_canvas = tk.Canvas(f, highlightthickness=0)
+        vsb = ttk.Scrollbar(f, orient=tk.VERTICAL, command=self.detail_canvas.yview)
+        self.detail_inner = ttk.Frame(self.detail_canvas)
+        self.detail_inner.bind("<Configure>",
+                               lambda e: self.detail_canvas.configure(scrollregion=self.detail_canvas.bbox("all")))
+        self.detail_canvas.create_window((0, 0), window=self.detail_inner, anchor=tk.NW)
+        self.detail_canvas.configure(yscrollcommand=vsb.set)
+        self.detail_canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        vsb.pack(side=tk.RIGHT, fill=tk.Y)
+        self.detail_empty = ttk.Label(self.detail_inner,
+                                      text="Datensatz in der Mitte auswaehlen.")
+        self.detail_entries: dict[int, tk.StringVar] = {}
 
     # ---------------------------------------------------------- Datei
     def on_open(self) -> None:
         path = filedialog.askopenfilename(
             title="CRM-Datei oeffnen",
-            filetypes=[("Excel-Dateien", "*.xlsx"), ("Alle Dateien", "*.*")],
-        )
+            filetypes=[("Excel-Dateien", "*.xlsx"), ("Alle Dateien", "*.*")])
         if not path:
             return
         try:
@@ -119,35 +186,29 @@ class CrmApp(tk.Tk):
         if not self.file_path:
             self.on_save_as()
             return
-        self._write_backup()
+        self._commit_detail()
+        if self.file_path and os.path.exists(self.file_path):
+            import shutil
+            try:
+                shutil.copy2(self.file_path, self.file_path + ".bak")
+            except OSError:
+                pass
         crm_core.save_sheet(self.file_path, self.sheet_var.get(), self.headers, self.rows,
                             header_row=self.header_row,
                             title="Mini-CRM" if self.header_row > 1 else None)
         self.dirty = False
-        self._set_status(f"Gespeichert: {self.file_path}")
+        self._set_status(f"Gespeichert: {os.path.basename(self.file_path)}")
 
     def on_save_as(self) -> None:
         path = filedialog.asksaveasfilename(
-            title="Speichern unter",
-            defaultextension=".xlsx",
+            title="Speichern unter", defaultextension=".xlsx",
             initialfile=os.path.basename(self.file_path or "crm.xlsx"),
-            filetypes=[("Excel-Dateien", "*.xlsx")],
-        )
+            filetypes=[("Excel-Dateien", "*.xlsx")])
         if not path:
             return
         self.file_path = path
         self.on_save()
 
-    def _write_backup(self) -> None:
-        if self.file_path and os.path.exists(self.file_path):
-            import shutil
-            bak = self.file_path + ".bak"
-            try:
-                shutil.copy2(self.file_path, bak)
-            except OSError:
-                pass
-
-    # ---------------------------------------------------------- Blatt
     def load_sheet(self, sheet: str) -> None:
         if not self.file_path:
             return
@@ -160,9 +221,13 @@ class CrmApp(tk.Tk):
         self.rows = data["rows"]
         self.header_row = data["header_row"]
         self.dirty = False
+        self.detail_index = None
         self.search_var.set("")
+        for v in self.filter_vars.values():
+            v.set("(alle)")
+        self._rebuild_filter_combos()
         self.apply_filter()
-        self._set_status(f"{len(self.rows)} Datensaetze geladen ({sheet}). Doppelklick zum Bearbeiten.")
+        self._set_status(f"{len(self.rows)} Datensaetze geladen ({sheet}).")
 
     def on_sheet_change(self) -> None:
         if self.dirty and not messagebox.askyesno(
@@ -170,77 +235,143 @@ class CrmApp(tk.Tk):
             return
         self.load_sheet(self.sheet_var.get())
 
-    # ---------------------------------------------------------- Anzeige
+    # ---------------------------------------------------------- Filter/Liste
+    def on_reset_filter(self) -> None:
+        self.search_var.set("")
+        for v in self.filter_vars.values():
+            v.set("(alle)")
+        self.chk_email.set(False)
+        self.chk_addr.set(False)
+
     def apply_filter(self) -> None:
         term = self.search_var.get().strip().lower()
-        if not term:
-            self.filtered = list(range(len(self.rows)))
-        else:
-            self.filtered = [
-                i for i, row in enumerate(self.rows)
-                if any(term in cell.lower() for cell in row)
-            ]
+        active = {f: v.get() for f, v in self.filter_vars.items() if v.get() != "(alle)"}
+        email_idx = self.headers.index("E-Mail") if "E-Mail" in self.headers else -1
+        addr_names = ["Postanschrift (Original, wie belegt)", "Postanschrift", "PLZ", "Ort"]
+        addr_idx = [self.headers.index(n) for n in addr_names if n in self.headers]
+        self.filtered = []
+        for i, row in enumerate(self.rows):
+            if term and not any(term in c.lower() for c in row):
+                continue
+            ok = True
+            for field, val in active.items():
+                if row[self.headers.index(field)] != val:
+                    ok = False
+                    break
+            if not ok:
+                continue
+            if self.chk_email.get() and (email_idx < 0 or not row[email_idx]):
+                continue
+            if self.chk_addr.get() and not any(row[j] for j in addr_idx):
+                continue
+            self.filtered.append(i)
+        self._sort_filtered()
         self.refresh_tree()
+        self.count_label.config(text=f"{len(self.filtered)} von {len(self.rows)} Datensaetzen")
+
+    def _sort_filtered(self) -> None:
+        if 0 <= self.sort_col < len(self.headers):
+            self.filtered.sort(key=lambda i: self.rows[i][self.sort_col].lower(),
+                               reverse=self.sort_reverse)
 
     def refresh_tree(self) -> None:
         self.tree.delete(*self.tree.get_children())
-        for c in self.tree["columns"]:
-            self.tree.heading(c, text="")
-        cols = [f"c{i}" for i in range(len(self.headers))]
+        list_cols = [h for h in PREFERRED_LIST_COLS if h in self.headers]
+        if len(list_cols) < 3:
+            list_cols = self.headers[:5]
+        self.list_col_indices = [self.headers.index(h) for h in list_cols]
+        cols = [f"c{i}" for i in range(len(list_cols))]
         self.tree["columns"] = cols
-        for i, h in enumerate(self.headers):
-            self.tree.heading(f"c{i}", text=h)
-            self.tree.column(f"c{i}", width=max(90, min(320, len(h) * 9)), stretch=True)
+        for i, h in enumerate(list_cols):
+            self.tree.heading(f"c{i}", text=h,
+                              command=lambda c=self.headers.index(h): self.on_sort(c))
+            self.tree.column(f"c{i}", width=max(90, min(260, len(h) * 9 + 40)), stretch=True)
         for idx in self.filtered:
-            self.tree.insert("", tk.END, iid=str(idx), values=self.rows[idx])
+            values = [self.rows[idx][j] for j in self.list_col_indices]
+            self.tree.insert("", tk.END, iid=str(idx), values=values)
 
-    # ---------------------------------------------------------- Bearbeiten
-    def on_double_click(self, event) -> None:
-        region = self.tree.identify("region", event.x, event.y)
-        if region != "cell":
+    def on_sort(self, col: int) -> None:
+        if self.sort_col == col:
+            self.sort_reverse = not self.sort_reverse
+        else:
+            self.sort_col = col
+            self.sort_reverse = False
+        self._sort_filtered()
+        self.refresh_tree()
+
+    # ---------------------------------------------------------- Detail
+    def on_select(self) -> None:
+        sel = self.tree.selection()
+        if not sel:
             return
-        col_id = self.tree.identify_column(event.x)
-        row_id = self.tree.identify_row(event.y)
-        if not row_id or not col_id:
+        self.detail_index = int(sel[0])
+        self._render_detail()
+
+    def _sections_for_headers(self) -> list[tuple[str, list[int]]]:
+        assigned: dict[int, str] = {}
+        groups = []
+        for title, names in SECTIONS:
+            idxs = [self.headers.index(n) for n in names if n in self.headers]
+            for i in idxs:
+                assigned[i] = title
+            if idxs:
+                groups.append((title, idxs))
+        rest = [i for i in range(len(self.headers)) if i not in assigned]
+        if rest:
+            groups.append((SONSTIGES, rest))
+        return groups
+
+    def _render_detail(self) -> None:
+        for w in self.detail_inner.winfo_children():
+            w.destroy()
+        self.detail_entries.clear()
+        if self.detail_index is None or self.detail_index >= len(self.rows):
+            ttk.Label(self.detail_inner, text="Datensatz in der Mitte auswaehlen.").pack(anchor=tk.W)
             return
-        col_index = int(col_id[1:]) - 1
-        bbox = self.tree.bbox(row_id, col_id)
-        if not bbox:
+        row = self.rows[self.detail_index]
+        head = ttk.Label(self.detail_inner, text=row[self.headers.index("Name")]
+                         if "Name" in self.headers else f"Datensatz {self.detail_index + 1}",
+                         font=("TkDefaultFont", 12, "bold"))
+        head.pack(anchor=tk.W, pady=(0, 6))
+        for title, idxs in self._sections_for_headers():
+            box = ttk.LabelFrame(self.detail_inner, text=title, padding=6)
+            box.pack(fill=tk.X, pady=4)
+            for i in idxs:
+                ttk.Label(box, text=self.headers[i], width=28, anchor=tk.W).grid(row=i, column=0, sticky=tk.W, pady=1)
+                var = tk.StringVar(value=row[i] if i < len(row) else "")
+                e = ttk.Entry(box, textvariable=var, width=60)
+                e.grid(row=i, column=1, sticky=tk.EW, pady=1, padx=(6, 0))
+                self.detail_entries[i] = var
+            box.columnconfigure(1, weight=1)
+        btns = ttk.Frame(self.detail_inner)
+        btns.pack(fill=tk.X, pady=8)
+        ttk.Button(btns, text="Aenderungen uebernehmen", command=self._commit_detail).pack(side=tk.LEFT)
+        ttk.Button(btns, text="Verwerfen", command=self._render_detail).pack(side=tk.LEFT, padx=4)
+        ttk.Button(btns, text="Datensatz loeschen", command=self.on_delete_row).pack(side=tk.LEFT, padx=4)
+
+    def _commit_detail(self) -> None:
+        if self.detail_index is None or self.detail_index >= len(self.rows):
             return
-        x, y, w, h = bbox
-        value = self.rows[int(row_id)][col_index]
-        editor = ttk.Entry(self.tree)
-        editor.place(x=x, y=y, width=w, height=h)
-        editor.insert(0, value)
-        editor.select_range(0, tk.END)
-        editor.focus_set()
-
-        def commit(_event=None) -> None:
-            self.rows[int(row_id)][col_index] = editor.get()
-            editor.destroy()
-            self.dirty = True
-            self.refresh_tree()
-
-        editor.bind("<Return>", commit)
-        editor.bind("<FocusOut>", commit)
-
-    def on_add_row(self) -> None:
-        self.rows.append([""] * len(self.headers))
+        for i, var in self.detail_entries.items():
+            self.rows[self.detail_index][i] = var.get()
         self.dirty = True
-        self.apply_filter()
-        self.tree.see(self.tree.get_children()[-1])
+        self.refresh_tree()
+        self._set_status("Aenderungen uebernommen (noch nicht gespeichert - Strg+S).")
 
     def on_delete_row(self) -> None:
-        selected = self.tree.selection()
-        if not selected:
-            messagebox.showinfo("Zeile loeschen", "Bitte zuerst Zeilen in der Tabelle markieren.")
+        targets = [int(iid) for iid in self.tree.selection()] or (
+            [self.detail_index] if self.detail_index is not None else [])
+        if not targets:
+            messagebox.showinfo("Loeschen", "Bitte zuerst Datensaetze markieren.")
             return
-        if not messagebox.askyesno("Zeile loeschen", f"{len(selected)} markierte Zeile(n) wirklich loeschen?"):
+        if not messagebox.askyesno("Loeschen", f"{len(targets)} Datensatz/Datensaetze wirklich loeschen?"):
             return
-        for iid in selected:
-            del self.rows[int(iid)]
+        for i in sorted(targets, reverse=True):
+            del self.rows[i]
         self.dirty = True
+        self.detail_index = None
         self.apply_filter()
+        self._render_detail()
 
     def on_add_column(self) -> None:
         name = simpledialog.askstring("Feld hinzufuegen", "Name des neuen Feldes:", parent=self)
@@ -248,30 +379,76 @@ class CrmApp(tk.Tk):
             return
         name = name.strip()
         if name in self.headers:
-            messagebox.showwarning("Feld existiert", f"Ein Feld namens '{name}' gibt es bereits.")
+            messagebox.showwarning("Feld existiert", f"'{name}' gibt es bereits.")
             return
         self.headers.append(name)
         for row in self.rows:
             row.append("")
         self.dirty = True
+        self._rebuild_filter_combos()
         self.refresh_tree()
+        self._render_detail()
 
-    def on_remove_column(self) -> None:
-        col = simpledialog.askstring(
-            "Feld entfernen",
-            "Name des zu entfernenden Feldes:\n(vorhanden: " + ", ".join(self.headers) + ")",
-            parent=self)
-        if not col or col.strip() not in self.headers:
+    # ---------------------------------------------------------- Assistent
+    def on_wizard(self) -> None:
+        if not self.headers:
+            messagebox.showinfo("Assistent", "Bitte zuerst eine Datei oeffnen.")
             return
-        idx = self.headers.index(col.strip())
-        if not messagebox.askyesno("Feld entfernen", f"Feld '{col.strip()}' inkl. aller Inhalte entfernen?"):
-            return
-        del self.headers[idx]
-        for row in self.rows:
-            if idx < len(row):
-                del row[idx]
-        self.dirty = True
-        self.refresh_tree()
+        steps = [(title, idxs) for title, idxs in self._sections_for_headers() if title != SONSTIGES]
+        rest = [i for i in range(len(self.headers))
+                if all(i not in idxs for _, idxs in steps)]
+        if rest:
+            steps.append((SONSTIGES, rest))
+        dlg = tk.Toplevel(self)
+        dlg.title("Neuer Datensatz")
+        dlg.geometry("640x520")
+        dlg.transient(self)
+        dlg.grab_set()
+        state = {"step": 0, "vars": {}}
+
+        def render_step() -> None:
+            for w in dlg.winfo_children():
+                w.destroy()
+            title, idxs = steps[state["step"]]
+            ttk.Label(dlg, text=f"Schritt {state['step'] + 1} von {len(steps)}: {title}",
+                      font=("TkDefaultFont", 11, "bold")).pack(anchor=tk.W, padx=12, pady=(12, 4))
+            frame = ttk.Frame(dlg, padding=12)
+            frame.pack(fill=tk.BOTH, expand=True, padx=12)
+            for r, i in enumerate(idxs):
+                ttk.Label(frame, text=self.headers[i], width=28, anchor=tk.W).grid(row=r, column=0, sticky=tk.W, pady=2)
+                var = state["vars"].get(i)
+                if var is None:
+                    var = tk.StringVar()
+                    state["vars"][i] = var
+                ttk.Entry(frame, textvariable=var, width=50).grid(row=r, column=1, sticky=tk.EW, pady=2, padx=6)
+            frame.columnconfigure(1, weight=1)
+            nav = ttk.Frame(dlg, padding=12)
+            nav.pack(fill=tk.X, side=tk.BOTTOM)
+            if state["step"] > 0:
+                ttk.Button(nav, text="Zurueck", command=lambda: step(-1)).pack(side=tk.LEFT)
+            if state["step"] < len(steps) - 1:
+                ttk.Button(nav, text="Weiter", command=lambda: step(1)).pack(side=tk.RIGHT)
+            else:
+                ttk.Button(nav, text="Anlegen", command=finish).pack(side=tk.RIGHT)
+
+        def step(d: int) -> None:
+            state["step"] += d
+            render_step()
+
+        def finish() -> None:
+            new_row = [""] * len(self.headers)
+            for i, var in state["vars"].items():
+                new_row[i] = var.get()
+            self.rows.append(new_row)
+            self.dirty = True
+            dlg.destroy()
+            self.apply_filter()
+            self.detail_index = len(self.rows) - 1
+            self.tree.selection_set(str(self.detail_index))
+            self._render_detail()
+            self._set_status("Neuer Datensatz angelegt (noch nicht gespeichert - Strg+S).")
+
+        render_step()
 
     # ---------------------------------------------------------- Export
     def on_export_csv(self) -> None:
@@ -279,23 +456,24 @@ class CrmApp(tk.Tk):
             messagebox.showinfo("CSV-Export", "Keine Daten zum Exportieren.")
             return
         selected = [int(iid) for iid in self.tree.selection()]
-        use_rows = selected if selected else self.filtered
-        if not use_rows:
-            messagebox.showinfo("CSV-Export", "Keine Zeilen sichtbar (Filter?).")
-            return
-
         dlg = tk.Toplevel(self)
         dlg.title("CSV-Export (Serienmails/-briefe)")
-        dlg.geometry("560x480")
+        dlg.geometry("560x520")
         dlg.transient(self)
         dlg.grab_set()
 
-        ttk.Label(dlg, text=f"{len(use_rows)} Datensaetze ausgewaehlt "
-                           f"({'markierte' if selected else 'alle sichtbaren'} Zeilen).").pack(anchor=tk.W, padx=10, pady=(10, 4))
-        ttk.Label(dlg, text="Zu exportierende Felder (Haken setzen):").pack(anchor=tk.W, padx=10)
+        ttk.Label(dlg, text="Empfaenger:").pack(anchor=tk.W, padx=10, pady=(10, 2))
+        scope = tk.StringVar(value="filtered")
+        ttk.Radiobutton(dlg, text=f"Alle gefilterten ({len(self.filtered)})",
+                        variable=scope, value="filtered").pack(anchor=tk.W, padx=20)
+        ttk.Radiobutton(dlg, text=f"Nur markierte ({len(selected)})",
+                        variable=scope, value="selected").pack(anchor=tk.W, padx=20)
+        ttk.Radiobutton(dlg, text=f"Alle ({len(self.rows)})",
+                        variable=scope, value="all").pack(anchor=tk.W, padx=20)
+
+        ttk.Label(dlg, text="Zu exportierende Felder:").pack(anchor=tk.W, padx=10, pady=(10, 2))
         frame = ttk.Frame(dlg)
-        frame.pack(fill=tk.BOTH, expand=True, padx=10, pady=4)
-        vars_ = []
+        frame.pack(fill=tk.BOTH, expand=True, padx=10)
         canvas = tk.Canvas(frame, highlightthickness=0)
         sb = ttk.Scrollbar(frame, orient=tk.VERTICAL, command=canvas.yview)
         inner = ttk.Frame(canvas)
@@ -304,53 +482,53 @@ class CrmApp(tk.Tk):
         canvas.configure(yscrollcommand=sb.set)
         canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
         sb.pack(side=tk.RIGHT, fill=tk.Y)
-        for i, h in enumerate(self.headers):
+        col_vars = []
+        for h in self.headers:
             v = tk.BooleanVar(value=True)
-            vars_.append(v)
+            col_vars.append(v)
             ttk.Checkbutton(inner, text=h, variable=v).pack(anchor=tk.W)
 
         opt = ttk.Frame(dlg)
         opt.pack(fill=tk.X, padx=10, pady=6)
         ttk.Label(opt, text="Trennzeichen:").pack(side=tk.LEFT)
-        delim_var = tk.StringVar(value=";")
-        ttk.Radiobutton(opt, text="; (Semikolon, deutsches Word/Excel)", variable=delim_var, value=";").pack(side=tk.LEFT, padx=4)
-        ttk.Radiobutton(opt, text=", (Komma)", variable=delim_var, value=",").pack(side=tk.LEFT, padx=4)
-        bom_var = tk.BooleanVar(value=True)
-        ttk.Checkbutton(dlg, text="UTF-8-BOM (damit Umlaute in Word/Excel korrekt sind)", variable=bom_var).pack(anchor=tk.W, padx=10)
+        delim = tk.StringVar(value=";")
+        ttk.Radiobutton(opt, text="; (Semikolon)", variable=delim, value=";").pack(side=tk.LEFT, padx=4)
+        ttk.Radiobutton(opt, text=", (Komma)", variable=delim, value=",").pack(side=tk.LEFT, padx=4)
+        bom = tk.BooleanVar(value=True)
+        ttk.Checkbutton(dlg, text="UTF-8-BOM (Umlaute in Word/Excel korrekt)",
+                        variable=bom).pack(anchor=tk.W, padx=10)
 
         def do_export() -> None:
-            cols = [i for i, v in enumerate(vars_) if v.get()]
+            cols = [i for i, v in enumerate(col_vars) if v.get()]
             if not cols:
                 messagebox.showwarning("CSV-Export", "Mindestens ein Feld auswaehlen.")
                 return
+            s = scope.get()
+            if s == "selected" and not selected:
+                messagebox.showwarning("CSV-Export", "Keine Zeilen markiert.")
+                return
+            idxs = selected if s == "selected" else (self.filtered if s == "filtered" else list(range(len(self.rows))))
             path = filedialog.asksaveasfilename(
-                title="CSV exportieren",
-                defaultextension=".csv",
+                title="CSV exportieren", defaultextension=".csv",
                 initialfile="serienbrief.csv",
-                filetypes=[("CSV-Dateien", "*.csv"), ("Alle Dateien", "*.*")],
-            )
+                filetypes=[("CSV-Dateien", "*.csv"), ("Alle Dateien", "*.*")])
             if not path:
                 return
-            rows = [self.rows[i] for i in use_rows]
+            rows = [self.rows[i] for i in idxs]
             n = crm_core.export_csv(path, self.headers, rows, columns=cols,
-                                    delimiter=delim_var.get(), bom=bom_var.get())
+                                    delimiter=delim.get(), bom=bom.get())
             dlg.destroy()
             messagebox.showinfo("CSV-Export", f"{n} Datensaetze exportiert nach:\n{path}")
-            self._set_status(f"CSV exportiert: {path} ({n} Zeilen)")
 
         ttk.Button(dlg, text="CSV-Datei erzeugen", command=do_export).pack(pady=8)
 
     # ---------------------------------------------------------- misc
-    def on_reset_filter(self) -> None:
-        self.search_var.set("")
-
     def _set_status(self, text: str) -> None:
         self.status.config(text=text)
 
 
 def main() -> None:
-    app = CrmApp()
-    app.mainloop()
+    CrmApp().mainloop()
 
 
 if __name__ == "__main__":
