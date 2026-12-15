@@ -10,17 +10,14 @@ Alles lokal auf deinem Windows-PC. Keine Cloud, keine Registrierung.
      keine Admin-Rechte noetig) und die Bibliothek `openpyxl`.
    - Danach startet die App bei jedem Doppelklick sofort.
 
-## Bedienung
-1. **Datei oeffnen** – deine CRM-XLSX auswaehlen (Blatter „Kontakte“ und „Anfragen“).
-2. **Bearbeiten** – Doppelklick auf eine Zelle, Enter uebernimmt den Wert.
-3. **Zeilen** – „Zeile hinzufuegen“ / markierte Zeilen loeschen (Entf).
-4. **Zusaetzliche Felder** – „Feld hinzufuegen...“ legt eine neue Spalte an.
-5. **Suche** – Text eingeben, es erscheinen nur passende Zeilen.
-6. **Speichern** – Strg+S (legt automatisch eine `.bak`-Kopie an).
-7. **Serienmails/-briefe** – „CSV-Export...“: gewuenschte Felder auswaehlen,
-   markierte oder alle sichtbaren Zeilen, Trennzeichen `;` und UTF-8-BOM
-   (damit Umlaute in Word/Excel stimmen). Die CSV direkt als Datenquelle
-   im Word-Seriendruck verwenden.
+## Bedienung (Dreispalten-Layout)
+1. **Datei oeffnen** – deine CRM-XLSX auswaehlen (Blatter „Kontakte“ und „Anfragen“ oben waehlbar).
+2. **Links filtern** – Freitextsuche plus Dropdowns (Kategorie, Gattung, Status) und Checkboxen („Nur mit E-Mail“, „Nur mit Adresse“). Alle Filter kombinierbar, Zaehler zeigt „X von Y Datensaetzen“.
+3. **Mitte: Ergebnisliste** – zeigt die Hauptmerkmale (Name, Organisation, E-Mail, Status). Klick auf eine Zeile oeffnet die Details rechts; Klick auf eine Ueberschrift sortiert. Mehrere Zeilen markieren fuer gezielten Export.
+4. **Rechts: Details bearbeiten** – alle Felder gruppiert (Stammdaten, Kontakt, Adresse, Inhalt, Sonstiges). Aenderungen mit „Aenderungen uebernehmen“, dann Strg+S speichern (legt automatisch eine `.bak`-Kopie an).
+5. **Neuer Datensatz** – „Neuer Datensatz...“ startet einen Schritt-Assistenten (Stammdaten → Kontakt → Adresse → Inhalt).
+6. **Zusaetzliche Felder** – „Feld hinzufuegen...“ legt ein eigenes Feld an (erscheint in Filter, Liste und Details).
+7. **CSV-Export** – „CSV-Export...“: Empfaenger waehlen (alle gefilterten / nur markierte / alle), Felder per Checkbox, Trennzeichen `;` oder `,`, UTF-8-BOM fuer korrekte Umlaute in Word/Excel. Direkt als Seriendruck-Datenquelle nutzbar.
 
 ## Problembehebung
 - **Fenster blitzt auf und schließt sich:** Im App-Ordner liegt dann die Datei `start-log.txt` – deren Inhalt zeigt die Ursache. Häufigste Ursache: Windows hat `python` als Microsoft-Store-Stub eingerichtet. Abhilfe: Windows-Einstellungen → Apps → Erweiterte App-Einstellungen → App-Ausführungsaliase → beide „App Installer“-Einträge für `python`/`python3` AUS schalten. Danach die .bat neu starten.
