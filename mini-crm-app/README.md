@@ -11,10 +11,10 @@ Alles lokal auf deinem Windows-PC. Keine Cloud, keine Registrierung.
    - Danach startet die App bei jedem Doppelklick sofort.
 
 ## Bedienung (Dreispalten-Layout)
-1. **Datei oeffnen** – deine CRM-XLSX auswaehlen (Blatter „Kontakte“ und „Anfragen“ oben waehlbar).
-2. **Links filtern** – Freitextsuche plus Dropdowns (Kategorie, Gattung, Status) und Checkboxen („Nur mit E-Mail“, „Nur mit Adresse“). Alle Filter kombinierbar, Zaehler zeigt „X von Y Datensaetzen“.
-3. **Mitte: Ergebnisliste** – zeigt die Hauptmerkmale (Name, Organisation, E-Mail, Status). Klick auf eine Zeile oeffnet die Details rechts; Klick auf eine Ueberschrift sortiert. Mehrere Zeilen markieren fuer gezielten Export.
-4. **Rechts: Details bearbeiten** – alle Felder gruppiert (Stammdaten, Kontakt, Adresse, Inhalt, Sonstiges). Aenderungen mit „Aenderungen uebernehmen“, dann Strg+S speichern (legt automatisch eine `.bak`-Kopie an).
+1. **Datei fest verdrahtet** – die App laedt beim Start automatisch die Datei `pr-kontakte-off-road-kids-mini-crm-aus-dem-posteingang.xlsx` aus dem App-Ordner (oder Desktop). Blatt „Kontakte“/„Anfragen“ oben waehlbar. Beim ersten Laden werden „Name“ automatisch in **Vorname/Nachname** aufgeteilt und die Spalten **Anrede** und **Titel** (z. B. Dr., Prof.) ergaenzt.
+2. **Links filtern** – Freitextsuche plus Dropdowns (Kategorie, Gattung, Status – auch **handoffähig editierbar**, neue Werte einfach eintippen) und Checkboxen („Nur mit E-Mail“, „Nur mit Adresse“). Alle Filter kombinierbar, Zaehler zeigt „X von Y Datensaetzen“.
+3. **Mitte: Ergebnisliste** – zeigt die Hauptmerkmale (Kategorie, Anrede/Titel, Vorname, Nachname, Organisation, Medium). Klick auf eine Zeile oeffnet die Details rechts; Klick auf eine Ueberschrift sortiert. Mehrere Zeilen markieren fuer gezielten Export.
+4. **Rechts: Details bearbeiten** – alle Felder gruppiert (Stammdaten, Kontakt, Adresse, Inhalt, Sonstiges); lange Felder (Notizen, Anliegen, Themenbezuege) als **mehrzeilige Textfelder**. Button **„Bei Google recherchieren...“** oeffnet eine Google-Suche mit Name + Organisation (+ „Adresse Postanschrift“, falls keine Adresse hinterlegt) – zum Nachrecherchieren fehlender Angaben. Aenderungen mit „Aenderungen uebernehmen“, dann Strg+S speichern (legt automatisch eine `.bak`-Kopie an).
 5. **Neuer Datensatz** – „Neuer Datensatz...“ startet einen Schritt-Assistenten (Stammdaten → Kontakt → Adresse → Inhalt).
 6. **Zusaetzliche Felder** – „Feld hinzufuegen...“ legt ein eigenes Feld an (erscheint in Filter, Liste und Details).
 7. **CSV-Export** – „CSV-Export...“: Empfaenger waehlen (alle gefilterten / nur markierte / alle), Felder per Checkbox, Trennzeichen `;` oder `,`, UTF-8-BOM fuer korrekte Umlaute in Word/Excel. Direkt als Seriendruck-Datenquelle nutzbar.

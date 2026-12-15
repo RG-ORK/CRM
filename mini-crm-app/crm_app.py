@@ -16,9 +16,18 @@ import crm_core
 
 APP_TITLE = "Mini-CRM (Off Road Kids)"
 
+# Fest verdrahtete CRM-Datei (liegt neben der App; wird beim Start automatisch geladen)
+AUTO_FILE = "pr-kontakte-off-road-kids-mini-crm-aus-dem-posteingang.xlsx"
+
+# Lange Textfelder in der Detailansicht (mehrzeilig)
+LONG_TEXT_FIELDS = ["Notizen", "Anliegen (Beleg aus Mails)", "Themenbezüge",
+                    "Textauszug (Anfang, gekürzt)", "Bemerkung zu Adresse",
+                    "Postanschrift (Original, wie belegt)"]
+
 # Feldgruppen fuer Detailansicht und Assistenten
 SECTIONS = [
-    ("Stammdaten", ["Name", "Organisation", "Rolle/Funktion", "Kategorie", "Gattung",
+    ("Stammdaten", ["Anrede", "Titel", "Vorname", "Nachname", "Organisation",
+                    "Rolle/Funktion", "Kategorie", "Gattung",
                     "Gattungsdetail", "Kontakttyp", "Vertretenes Medium", "Status",
                     "Nr.", "Absender", "Zugeordneter Kontakt", "Betreff"]),
     ("Kontakt", ["E-Mail", "Telefon", "Mobil", "Kontaktweg"]),
@@ -30,8 +39,8 @@ SECTIONS = [
 SONSTIGES = "Sonstiges"
 
 # Spalten, die in der Ergebnisliste angezeigt werden (bevorzugt)
-PREFERRED_LIST_COLS = ["Kategorie", "Name", "Organisation", "Vertretenes Medium",
-                       "E-Mail", "Status", "Absender", "Betreff"]
+PREFERRED_LIST_COLS = ["Kategorie", "Anrede", "Titel", "Vorname", "Nachname",
+                       "Organisation", "Vertretenes Medium", "Gattung", "Absender", "Betreff"]
 
 # Filterbare Dropdown-Felder
 FILTER_FIELDS = ["Kategorie", "Gattung", "Kontakttyp", "Status"]
@@ -58,13 +67,14 @@ class CrmApp(tk.Tk):
         self._build_toolbar()
         self._build_main()
         self.bind("<Control-s>", lambda e: self.on_save())
-        self.bind("<Control-o>", lambda e: self.on_open())
+        self._auto_load()
 
     # ---------------------------------------------------------- Aufbau
     def _build_toolbar(self) -> None:
         bar = ttk.Frame(self, padding=6)
         bar.pack(side=tk.TOP, fill=tk.X)
-        ttk.Button(bar, text="Datei oeffnen...", command=self.on_open).pack(side=tk.LEFT)
+        ttk.Label(bar, text="Datei: " + AUTO_FILE).pack(side=tk.LEFT)
+        ttk.Separator(bar, orient=tk.VERTICAL).pack(side=tk.LEFT, fill=tk.Y, padx=8)
         ttk.Button(bar, text="Speichern", command=self.on_save).pack(side=tk.LEFT, padx=4)
         ttk.Button(bar, text="Speichern unter...", command=self.on_save_as).pack(side=tk.LEFT)
         ttk.Separator(bar, orient=tk.VERTICAL).pack(side=tk.LEFT, fill=tk.Y, padx=8)
@@ -87,7 +97,7 @@ class CrmApp(tk.Tk):
         self.list_frame = ttk.Frame(paned, padding=6)
         self.detail_frame = ttk.Frame(paned, padding=6)
         paned.add(self.filter_frame, weight=1)
-        paned.add(self.list_frame, weight=3)
+        paned.add(self.list_frame, weight=2)
         paned.add(self.detail_frame, weight=3)
         self._build_filters()
         self._build_list()
@@ -128,7 +138,7 @@ class CrmApp(tk.Tk):
             values = sorted({row[self.headers.index(field)] for row in self.rows
                              if row[self.headers.index(field)]})
             combo = ttk.Combobox(self.filter_dynamic, textvariable=self.filter_vars[field],
-                                 values=["(alle)"] + values, state="readonly", width=24)
+                                 values=["(alle)"] + values, state="normal", width=24)
             combo.pack(fill=tk.X)
             combo.bind("<<ComboboxSelected>>", lambda e: self.apply_filter())
             self.filter_combos[field] = combo
@@ -160,8 +170,32 @@ class CrmApp(tk.Tk):
         self.detail_empty = ttk.Label(self.detail_inner,
                                       text="Datensatz in der Mitte auswaehlen.")
         self.detail_entries: dict[int, tk.StringVar] = {}
+        self.detail_texts: dict[int, tk.Text] = {}
 
     # ---------------------------------------------------------- Datei
+    def _auto_load(self) -> None:
+        base = os.path.dirname(os.path.abspath(__file__))
+        candidates = [os.path.join(base, AUTO_FILE),
+                      os.path.join(base, "..", AUTO_FILE),
+                      os.path.join(os.path.expanduser("~"), "Desktop", AUTO_FILE)]
+        path = next((p for p in candidates if os.path.exists(p)), None)
+        if not path:
+            self._set_status(f"CRM-Datei '{AUTO_FILE}' nicht gefunden (App-Ordner oder Desktop).")
+            return
+        try:
+            from openpyxl import load_workbook
+            wb = load_workbook(path, read_only=True)
+            self.sheet_names = list(wb.sheetnames)
+            wb.close()
+        except Exception as exc:
+            messagebox.showerror("Fehler", f"Datei kann nicht gelesen werden:\n{exc}")
+            return
+        self.file_path = path
+        self.sheet_box["values"] = self.sheet_names
+        sheet = "Kontakte" if "Kontakte" in self.sheet_names else self.sheet_names[0]
+        self.sheet_var.set(sheet)
+        self.load_sheet(sheet)
+
     def on_open(self) -> None:
         path = filedialog.askopenfilename(
             title="CRM-Datei oeffnen",
@@ -220,6 +254,7 @@ class CrmApp(tk.Tk):
         self.headers = data["headers"]
         self.rows = data["rows"]
         self.header_row = data["header_row"]
+        self._migrate_columns()
         self.dirty = False
         self.detail_index = None
         self.search_var.set("")
@@ -228,6 +263,24 @@ class CrmApp(tk.Tk):
         self._rebuild_filter_combos()
         self.apply_filter()
         self._set_status(f"{len(self.rows)} Datensaetze geladen ({sheet}).")
+
+    def _migrate_columns(self) -> None:
+        # "Name" aufteilen in Vorname/Nachname; Anrede und Titel ergaenzen
+        if "Name" in self.headers:
+            i = self.headers.index("Name")
+            self.headers[i:i + 1] = ["Vorname", "Nachname"]
+            for row in self.rows:
+                full = row[i] if i < len(row) else ""
+                parts = full.strip().split()
+                vor = " ".join(parts[:-1]) if len(parts) > 1 else ""
+                nach = parts[-1] if parts else ""
+                row[i:i + 1] = [vor, nach]
+        for new_col in ("Anrede", "Titel"):
+            if new_col not in self.headers:
+                idx = self.headers.index("Vorname") if "Vorname" in self.headers else 0
+                self.headers.insert(idx, new_col)
+                for row in self.rows:
+                    row.insert(idx, "")
 
     def on_sheet_change(self) -> None:
         if self.dirty and not messagebox.askyesno(
@@ -325,23 +378,36 @@ class CrmApp(tk.Tk):
         for w in self.detail_inner.winfo_children():
             w.destroy()
         self.detail_entries.clear()
+        self.detail_texts.clear()
         if self.detail_index is None or self.detail_index >= len(self.rows):
             ttk.Label(self.detail_inner, text="Datensatz in der Mitte auswaehlen.").pack(anchor=tk.W)
             return
         row = self.rows[self.detail_index]
-        head = ttk.Label(self.detail_inner, text=row[self.headers.index("Name")]
-                         if "Name" in self.headers else f"Datensatz {self.detail_index + 1}",
+        vor = row[self.headers.index("Vorname")] if "Vorname" in self.headers else ""
+        nach = row[self.headers.index("Nachname")] if "Nachname" in self.headers else ""
+        org = row[self.headers.index("Organisation")] if "Organisation" in self.headers else ""
+        head_text = " ".join(p for p in [vor, nach] if p) or org or f"Datensatz {self.detail_index + 1}"
+        head = ttk.Label(self.detail_inner, text=head_text,
                          font=("TkDefaultFont", 12, "bold"))
         head.pack(anchor=tk.W, pady=(0, 6))
+        ttk.Button(self.detail_inner, text="Bei Google recherchieren...",
+                   command=lambda: self.on_google_search()).pack(anchor=tk.W, pady=(0, 6))
         for title, idxs in self._sections_for_headers():
             box = ttk.LabelFrame(self.detail_inner, text=title, padding=6)
             box.pack(fill=tk.X, pady=4)
             for i in idxs:
-                ttk.Label(box, text=self.headers[i], width=28, anchor=tk.W).grid(row=i, column=0, sticky=tk.W, pady=1)
-                var = tk.StringVar(value=row[i] if i < len(row) else "")
-                e = ttk.Entry(box, textvariable=var, width=60)
-                e.grid(row=i, column=1, sticky=tk.EW, pady=1, padx=(6, 0))
-                self.detail_entries[i] = var
+                ttk.Label(box, text=self.headers[i], width=28, anchor=tk.W).grid(row=i, column=0, sticky=tk.NW, pady=1)
+                value = row[i] if i < len(row) else ""
+                if self.headers[i] in LONG_TEXT_FIELDS:
+                    t = tk.Text(box, width=60, height=5, wrap=tk.WORD)
+                    t.insert("1.0", value)
+                    t.grid(row=i, column=1, sticky=tk.EW, pady=1, padx=(6, 0))
+                    self.detail_texts[i] = t
+                else:
+                    var = tk.StringVar(value=value)
+                    e = ttk.Entry(box, textvariable=var, width=60)
+                    e.grid(row=i, column=1, sticky=tk.EW, pady=1, padx=(6, 0))
+                    self.detail_entries[i] = var
             box.columnconfigure(1, weight=1)
         btns = ttk.Frame(self.detail_inner)
         btns.pack(fill=tk.X, pady=8)
@@ -354,9 +420,28 @@ class CrmApp(tk.Tk):
             return
         for i, var in self.detail_entries.items():
             self.rows[self.detail_index][i] = var.get()
+        for i, t in self.detail_texts.items():
+            self.rows[self.detail_index][i] = t.get("1.0", "end-1c")
         self.dirty = True
         self.refresh_tree()
         self._set_status("Aenderungen uebernommen (noch nicht gespeichert - Strg+S).")
+
+    def on_google_search(self) -> None:
+        import webbrowser
+        from urllib.parse import quote
+        if self.detail_index is None or self.detail_index >= len(self.rows):
+            return
+        row = self.rows[self.detail_index]
+        def g(name):
+            return row[self.headers.index(name)] if name in self.headers and self.headers.index(name) < len(row) else ""
+        parts = [p for p in [g("Vorname"), g("Nachname"), g("Organisation")] if p]
+        addr_idx = [self.headers.index(n) for n in
+                    ["Postanschrift (Original, wie belegt)", "Straße & Nr.", "PLZ", "Ort"] if n in self.headers]
+        has_addr = any(row[j] for j in addr_idx if j < len(row))
+        query = " ".join(parts)
+        if not has_addr:
+            query += " Adresse Postanschrift"
+        webbrowser.open("https://www.google.com/search?q=" + quote(query))
 
     def on_delete_row(self) -> None:
         targets = [int(iid) for iid in self.tree.selection()] or (
