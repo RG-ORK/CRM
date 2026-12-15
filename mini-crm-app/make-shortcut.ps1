@@ -10,6 +10,12 @@ if (-not $pythonw) {
         $pythonw = $cmd.Source -replace 'python\.exe$', 'pythonw.exe'
     }
 }
+if (-not $pythonw) {
+    $real = (& py -3 -c "import sys; print(sys.executable)" 2>$null)
+    if ($real -and (Test-Path ($real -replace 'python\.exe$', 'pythonw.exe'))) {
+        $pythonw = $real -replace 'python\.exe$', 'pythonw.exe'
+    }
+}
 $ws = New-Object -ComObject WScript.Shell
 $lnk = $ws.CreateShortcut([Environment]::GetFolderPath('Desktop') + '\Mini-CRM.lnk')
 if ($pythonw -and (Test-Path $pythonw)) {
