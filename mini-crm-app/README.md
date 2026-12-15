@@ -17,7 +17,8 @@ Alles lokal auf deinem Windows-PC. Keine Cloud, keine Registrierung.
 4. **Mitte: Ergebnisliste** – zeigt die Hauptmerkmale (Kategorie, Anrede/Titel, Vorname, Nachname, Organisation, Medium), **jede Zeile farblich nach Gattung hinterlegt**. Klick auf eine Zeile oeffnet die Details rechts; Klick auf eine Ueberschrift sortiert.
 4. **Rechts: Details bearbeiten** – alle Felder gruppiert (Stammdaten, Kontakt, Adresse, Inhalt, Sonstiges); lange Felder (Notizen, Anliegen, Themenbezuege) als **mehrzeilige Textfelder**. Button **„Bei Google recherchieren...“** oeffnet eine Google-Suche mit Name + Organisation (+ „Adresse Postanschrift“, falls keine Adresse hinterlegt) – zum Nachrecherchieren fehlender Angaben. Aenderungen mit „Aenderungen uebernehmen“, dann Strg+S speichern (legt automatisch eine `.bak`-Kopie an).
 5. **Neuer Datensatz** – „Neuer Datensatz...“ startet einen Schritt-Assistenten (Stammdaten → Kontakt → Adresse → Inhalt).
-6. **Zusaetzliche Felder** – „Feld hinzufuegen...“ legt ein eigenes Feld an (erscheint in Filter, Liste und Details).
+6. **Importieren ...** – Excel-Datei mit weiteren Kontaktdaten laden; im Zuordnungs-Dialog wird **jede Spalte der App einer Spalte der Import-Datei zugeordnet** (exakte Namen werden vorgeschlagen, „– nicht importieren –“ zum Auslassen). Optional werden Duplikate anhand der E-Mail-Adresse übersprungen. Danach Strg+S speichern.
+7. **Zusätzliche Felder** – „Feld hinzufügen …“ legt ein eigenes Feld an (erscheint in Filter, Liste und Details).
 7. **CSV-Export** – „CSV-Export...“: Empfaenger waehlen (alle gefilterten / nur markierte / alle), Felder per Checkbox, Trennzeichen `;` oder `,`, UTF-8-BOM fuer korrekte Umlaute in Word/Excel. Direkt als Seriendruck-Datenquelle nutzbar.
 
 ## Problembehebung

@@ -122,6 +122,7 @@ class CrmApp(tk.Tk):
         self.sheet_box.bind("<<ComboboxSelected>>", lambda e: self.on_sheet_change())
         ttk.Separator(bar, orient=tk.VERTICAL).pack(side=tk.LEFT, fill=tk.Y, padx=8)
         ttk.Button(bar, text="Neuer Datensatz …", command=self.on_wizard).pack(side=tk.LEFT)
+        ttk.Button(bar, text="Importieren …", command=self.on_import).pack(side=tk.LEFT, padx=4)
         ttk.Button(bar, text="Feld hinzufügen …", command=self.on_add_column).pack(side=tk.LEFT, padx=4)
         ttk.Button(bar, text="CSV-Export...", command=self.on_export_csv).pack(side=tk.LEFT, padx=4)
         self.status = ttk.Label(bar, text="Keine Datei geladen.", anchor=tk.E)
@@ -782,6 +783,105 @@ class CrmApp(tk.Tk):
             self._set_status("Neuer Datensatz angelegt (noch nicht gespeichert – Strg+S).")
 
         render_step()
+
+    # ---------------------------------------------------------- Import
+    def on_import(self) -> None:
+        if not self.headers:
+            messagebox.showinfo("Import", "Bitte zuerst die CRM-Datei laden.")
+            return
+        path = filedialog.askopenfilename(
+            title="Kontaktdaten importieren (Excel)",
+            filetypes=[("Excel-Dateien", "*.xlsx"), ("Alle Dateien", "*.*")])
+        if not path:
+            return
+        from openpyxl import load_workbook
+        wb = load_workbook(path, read_only=True)
+        sheets = list(wb.sheetnames)
+        wb.close()
+        sheet = sheets[0]
+        if len(sheets) > 1:
+            sheet = simpledialog.askstring(
+                "Blatt wählen", "Blatt in der Import-Datei:\n" + ", ".join(sheets), parent=self) or sheets[0]
+            if sheet not in sheets:
+                messagebox.showerror("Import", f"Blatt '{sheet}' nicht vorhanden.")
+                return
+        try:
+            data = crm_core.load_sheet(path, sheet)
+        except Exception as exc:
+            messagebox.showerror("Import", f"Import-Datei kann nicht gelesen werden:\n{exc}")
+            return
+        src_headers = data["headers"]
+        src_rows = data["rows"]
+        if not src_rows:
+            messagebox.showinfo("Import", "Keine Datenzeilen in der Import-Datei gefunden.")
+            return
+
+        dlg = tk.Toplevel(self)
+        dlg.title("Spalten zuordnen")
+        dlg.geometry("640x520")
+        dlg.transient(self)
+        dlg.grab_set()
+        ttk.Label(dlg, text=f"Ordne jeder Spalte der CRM-Tabelle eine Spalte aus „{sheet}“ zu.",
+                  wraplength=600).pack(anchor=tk.W, padx=12, pady=(10, 4))
+        frame = ttk.Frame(dlg)
+        frame.pack(fill=tk.BOTH, expand=True, padx=12)
+        canvas = tk.Canvas(frame, highlightthickness=0)
+        sb = ttk.Scrollbar(frame, orient=tk.VERTICAL, command=canvas.yview)
+        inner = ttk.Frame(canvas)
+        inner.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
+        canvas.create_window((0, 0), window=inner, anchor=tk.NW)
+        canvas.configure(yscrollcommand=sb.set)
+        canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        sb.pack(side=tk.RIGHT, fill=tk.Y)
+        map_vars: dict[int, tk.StringVar] = {}
+        for i, h in enumerate(self.headers):
+            ttk.Label(inner, text=h, width=34, anchor=tk.W).grid(row=i, column=0, sticky=tk.W, pady=1)
+            var = tk.StringVar(value=h if h in src_headers else "– nicht importieren –")
+            combo = ttk.Combobox(inner, textvariable=var, state="readonly", width=40,
+                                 values=["– nicht importieren –"] + src_headers)
+            combo.grid(row=i, column=1, sticky=tk.EW, pady=1, padx=6)
+            map_vars[i] = var
+        skip_dup = tk.BooleanVar(value=True)
+        ttk.Checkbutton(dlg, text="Duplikate anhand der E-Mail-Adresse überspringen",
+                        variable=skip_dup).pack(anchor=tk.W, padx=12, pady=4)
+
+        def do_import() -> None:
+            mapping = {}
+            for i, var in map_vars.items():
+                v = var.get()
+                if v != "– nicht importieren –" and v in src_headers:
+                    mapping[i] = src_headers.index(v)
+            if not mapping:
+                messagebox.showwarning("Import", "Mindestens eine Spalte zuordnen.")
+                return
+            email_src = None
+            email_dst = self.headers.index("E-Mail") if "E-Mail" in self.headers else None
+            if email_dst is not None and email_dst in mapping:
+                email_src = mapping[email_dst]
+            existing = {r[email_dst].strip().lower() for r in self.rows
+                        if email_dst is not None and email_dst < len(r) and r[email_dst].strip()}
+            added = skipped = 0
+            for srow in src_rows:
+                if skip_dup.get() and email_src is not None and email_src < len(srow):
+                    em = srow[email_src].strip().lower()
+                    if em and em in existing:
+                        skipped += 1
+                        continue
+                new_row = [""] * len(self.headers)
+                for dst, src in mapping.items():
+                    new_row[dst] = srow[src] if src < len(srow) else ""
+                self.rows.append(new_row)
+                if email_dst is not None and new_row[email_dst].strip():
+                    existing.add(new_row[email_dst].strip().lower())
+                added += 1
+            self.dirty = True
+            dlg.destroy()
+            self._rebuild_filter_combos()
+            self.apply_filter()
+            messagebox.showinfo("Import", f"{added} Datensätze importiert, {skipped} Duplikate übersprungen.\nMit Strg+S speichern.")
+            self._set_status(f"Import: {added} übernommen, {skipped} Duplikate übersprungen (noch nicht gespeichert).")
+
+        ttk.Button(dlg, text="Importieren", command=do_import).pack(pady=8)
 
     # ---------------------------------------------------------- Export
     def on_export_csv(self) -> None:
