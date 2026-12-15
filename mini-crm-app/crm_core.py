@@ -1,0 +1,113 @@
+"""Kernlogik der Mini-CRM-App: Laden/Speichern der XLSX-Datei und CSV-Export.
+
+Dieses Modul enthaelt bewusst keine GUI-Abhaengigkeiten, damit es auch
+unabhaengig vom Tkinter-Fenster getestet werden kann.
+"""
+
+from __future__ import annotations
+
+import csv
+import os
+from typing import Dict, List, Optional, Sequence
+
+from openpyxl import Workbook, load_workbook
+from openpyxl.utils import get_column_letter
+
+DEFAULT_SHEET = "Kontakte"
+HEADER_HINTS = ("Name", "E-Mail", "Kategorie")
+
+
+def find_header_row(ws, max_scan: int = 30) -> int:
+    """Findet die Kopfzeile: erste Zeile, die mindestens zwei Header-Hinweise enthaelt."""
+    for row in ws.iter_rows(min_row=1, max_row=min(max_scan, ws.max_row)):
+        values = [str(c.value).strip() if c.value is not None else "" for c in row]
+        hits = sum(1 for hint in HEADER_HINTS if any(v == hint for v in values))
+        if hits >= 2:
+            return row[0].row
+    raise ValueError("Keine Kopfzeile gefunden (erwartet z. B. Spalten 'Name' und 'E-Mail').")
+
+
+def load_sheet(path: str, sheet: str = DEFAULT_SHEET) -> Dict:
+    """Laedt ein Blatt der CRM-Datei. Rueckgabe: {headers, rows, header_row, sheet}."""
+    wb = load_workbook(path, data_only=True)
+    if sheet not in wb.sheetnames:
+        wb.close()
+        raise ValueError(f"Blatt '{sheet}' nicht gefunden. Vorhanden: {', '.join(wb.sheetnames)}")
+    ws = wb[sheet]
+    header_row = find_header_row(ws)
+    # Auf tatsaechlich belegte Spalten begrenzen (Header oder Datenzellen)
+    first_col, last_col = None, 1
+    for r in range(header_row, ws.max_row + 1):
+        for c in ws[r]:
+            if c.value is not None and str(c.value).strip() != "":
+                if first_col is None or c.column < first_col:
+                    first_col = c.column
+                last_col = max(last_col, c.column)
+    if first_col is None:
+        first_col = 1
+    headers = [
+        str(ws.cell(row=header_row, column=col).value).strip()
+        if ws.cell(row=header_row, column=col).value is not None
+        else f"Spalte {get_column_letter(col)}"
+        for col in range(first_col, last_col + 1)
+    ]
+    rows: List[List[str]] = []
+    for r in range(header_row + 1, ws.max_row + 1):
+        values = []
+        empty = True
+        for col in range(first_col, last_col + 1):
+            v = ws.cell(row=r, column=col).value
+            if v is not None and str(v).strip() != "":
+                empty = False
+            values.append("" if v is None else str(v))
+        if not empty:
+            rows.append(values)
+    wb.close()
+    return {"headers": headers, "rows": rows, "header_row": header_row, "sheet": sheet}
+
+
+def save_sheet(path: str, sheet: str, headers: Sequence[str], rows: Sequence[Sequence[str]],
+               header_row: int = 1, title: Optional[str] = None) -> None:
+    """Schreibt Kopfzeile und Daten in ein Blatt (legt die Datei ggf. neu an)."""
+    if os.path.exists(path):
+        wb = load_workbook(path)
+        if sheet in wb.sheetnames:
+            del wb[sheet]
+        ws = wb.create_sheet(sheet)
+    else:
+        wb = Workbook()
+        ws = wb.active
+        ws.title = sheet
+    start = header_row if header_row > 1 else 1
+    if title and start > 1:
+        ws.cell(row=1, column=1, value=title)
+    for col, h in enumerate(headers, start=1):
+        ws.cell(row=start, column=col, value=h)
+    for r, row in enumerate(rows, start=start + 1):
+        for col, v in enumerate(row, start=1):
+            if v != "":
+                ws.cell(row=r, column=col, value=v)
+    for col, h in enumerate(headers, start=1):
+        ws.column_dimensions[get_column_letter(col)].width = max(12, min(50, len(str(h)) + 4))
+    wb.save(path)
+    wb.close()
+
+
+def export_csv(path: str, headers: Sequence[str], rows: Sequence[Sequence[str]],
+               columns: Optional[Sequence[int]] = None,
+               delimiter: str = ";", bom: bool = True) -> int:
+    """Exportiert ausgewaehlte Spalten/Zeilen als CSV fuer Serienmails/-briefe.
+
+    columns: Indizes (0-basiert) der zu exportierenden Spalten; None = alle.
+    Rueckgabe: Anzahl der geschriebenen Datensaetze.
+    """
+    cols = list(columns) if columns is not None else list(range(len(headers)))
+    encoding = "utf-8-sig" if bom else "utf-8"
+    with open(path, "w", newline="", encoding=encoding) as f:
+        writer = csv.writer(f, delimiter=delimiter, quoting=csv.QUOTE_MINIMAL)
+        writer.writerow([headers[i] for i in cols])
+        count = 0
+        for row in rows:
+            writer.writerow([row[i] if i < len(row) else "" for i in cols])
+            count += 1
+    return count
