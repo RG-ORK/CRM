@@ -45,6 +45,11 @@ PREFERRED_LIST_COLS = ["Kategorie", "Anrede", "Titel", "Vorname", "Nachname",
 # Filterbare Dropdown-Felder
 FILTER_FIELDS = ["Kategorie", "Gattung", "Kontakttyp", "Status"]
 
+# Farben fuer die Gattung in der Ergebnisliste (Pastelltoene)
+GATTUNG_PALETTE = ["#DCE9F7", "#E4F3E4", "#FCE8D5", "#F5DCE8", "#E8E4F7",
+                    "#DFF3F0", "#F7F3D0", "#E0E0E0", "#FDE2E2", "#E2F0FB"]
+GATTUNG_COLORS: dict[str, str] = {}
+
 
 class CrmApp(tk.Tk):
     def __init__(self) -> None:
@@ -63,6 +68,9 @@ class CrmApp(tk.Tk):
         self.detail_index: int | None = None
         self.sort_col = -1
         self.sort_reverse = False
+        self.legend_rows: list[list[str]] = []
+        self.selected: set[int] = set()
+        self.detail_mark_var = tk.BooleanVar(value=False)
 
         self._build_toolbar()
         self._build_main()
@@ -126,6 +134,36 @@ class CrmApp(tk.Tk):
         ttk.Button(f, text="Filter zuruecksetzen", command=self.on_reset_filter).pack(anchor=tk.W, pady=(10, 0))
         self.count_label = ttk.Label(f, text="")
         self.count_label.pack(anchor=tk.W, pady=(10, 0))
+        self.legend_visible = tk.BooleanVar(value=False)
+        ttk.Checkbutton(f, text="Legende anzeigen", variable=self.legend_visible,
+                        command=self._toggle_legend).pack(anchor=tk.W, pady=(10, 0))
+        self.legend_frame = ttk.Frame(f)
+        self.legend_text = tk.Text(self.legend_frame, width=30, height=10, wrap=tk.WORD,
+                                   state=tk.DISABLED)
+        self.legend_text.pack(fill=tk.BOTH, expand=True)
+
+    def _toggle_legend(self) -> None:
+        if self.legend_visible.get():
+            self.legend_frame.pack(fill=tk.BOTH, expand=True, pady=4)
+        else:
+            self.legend_frame.pack_forget()
+
+    def _load_legend(self) -> None:
+        self.legend_rows = []
+        if not self.file_path or "Legende" not in self.sheet_names:
+            return
+        try:
+            data = crm_core.load_sheet(self.file_path, "Legende")
+            self.legend_rows = data["rows"]
+        except Exception:
+            self.legend_rows = []
+        self.legend_text.config(state=tk.NORMAL)
+        self.legend_text.delete("1.0", tk.END)
+        for row in self.legend_rows:
+            feld = row[0] if len(row) > 0 else ""
+            bed = row[1] if len(row) > 1 else ""
+            self.legend_text.insert(tk.END, f"{feld}: {bed}\n")
+        self.legend_text.config(state=tk.DISABLED)
 
     def _rebuild_filter_combos(self) -> None:
         for w in self.filter_dynamic.winfo_children():
@@ -154,6 +192,7 @@ class CrmApp(tk.Tk):
         vsb.pack(side=tk.RIGHT, fill=tk.Y)
         hsb.pack(side=tk.BOTTOM, fill=tk.X)
         self.tree.bind("<<TreeviewSelect>>", lambda e: self.on_select())
+        self.tree.bind("<Button-1>", self.on_tree_click)
 
     def _build_detail(self) -> None:
         f = self.detail_frame
@@ -216,6 +255,28 @@ class CrmApp(tk.Tk):
         self.sheet_var.set(sheet)
         self.load_sheet(sheet)
 
+    def load_sheet(self, sheet: str) -> None:
+        if self.file_path:
+            try:
+                data = crm_core.load_sheet(self.file_path, sheet)
+            except Exception as exc:
+                messagebox.showerror("Fehler", str(exc))
+                return
+            self.headers = data["headers"]
+            self.rows = data["rows"]
+            self.header_row = data["header_row"]
+            self._migrate_columns()
+            self.dirty = False
+            self.detail_index = None
+            self.selected.clear()
+            self.search_var.set("")
+            for v in self.filter_vars.values():
+                v.set("(alle)")
+            self._rebuild_filter_combos()
+            self._load_legend()
+            self.apply_filter()
+            self._set_status(f"{len(self.rows)} Datensaetze geladen ({sheet}).")
+
     def on_save(self) -> None:
         if not self.file_path:
             self.on_save_as()
@@ -242,27 +303,6 @@ class CrmApp(tk.Tk):
             return
         self.file_path = path
         self.on_save()
-
-    def load_sheet(self, sheet: str) -> None:
-        if not self.file_path:
-            return
-        try:
-            data = crm_core.load_sheet(self.file_path, sheet)
-        except Exception as exc:
-            messagebox.showerror("Fehler", str(exc))
-            return
-        self.headers = data["headers"]
-        self.rows = data["rows"]
-        self.header_row = data["header_row"]
-        self._migrate_columns()
-        self.dirty = False
-        self.detail_index = None
-        self.search_var.set("")
-        for v in self.filter_vars.values():
-            v.set("(alle)")
-        self._rebuild_filter_combos()
-        self.apply_filter()
-        self._set_status(f"{len(self.rows)} Datensaetze geladen ({sheet}).")
 
     def _migrate_columns(self) -> None:
         # "Name" aufteilen in Vorname/Nachname; Anrede und Titel ergaenzen
@@ -327,21 +367,59 @@ class CrmApp(tk.Tk):
             self.filtered.sort(key=lambda i: self.rows[i][self.sort_col].lower(),
                                reverse=self.sort_reverse)
 
+    def _gattung_tag(self, idx: int) -> str:
+        g = ""
+        for name in ("Gattung", "Kontakttyp", "Kategorie"):
+            if name in self.headers:
+                j = self.headers.index(name)
+                g = self.rows[idx][j] if j < len(self.rows[idx]) else ""
+                if g:
+                    break
+        if not g:
+            g = "(ohne)"
+        if g not in GATTUNG_COLORS:
+            GATTUNG_COLORS[g] = GATTUNG_PALETTE[len(GATTUNG_COLORS) % len(GATTUNG_PALETTE)]
+        return "g_" + str(abs(hash(g)) % 10**8)
+
     def refresh_tree(self) -> None:
         self.tree.delete(*self.tree.get_children())
         list_cols = [h for h in PREFERRED_LIST_COLS if h in self.headers]
         if len(list_cols) < 3:
             list_cols = self.headers[:5]
         self.list_col_indices = [self.headers.index(h) for h in list_cols]
-        cols = [f"c{i}" for i in range(len(list_cols))]
+        cols = ["auswahl"] + [f"c{i}" for i in range(len(list_cols))]
         self.tree["columns"] = cols
+        self.tree.heading("auswahl", text="☑", command=lambda: self.on_toggle_all())
+        self.tree.column("auswahl", width=36, stretch=False, anchor=tk.CENTER)
         for i, h in enumerate(list_cols):
             self.tree.heading(f"c{i}", text=h,
                               command=lambda c=self.headers.index(h): self.on_sort(c))
             self.tree.column(f"c{i}", width=max(90, min(260, len(h) * 9 + 40)), stretch=True)
+        for g, color in GATTUNG_COLORS.items():
+            self.tree.tag_configure(g, background=color)
         for idx in self.filtered:
-            values = [self.rows[idx][j] for j in self.list_col_indices]
-            self.tree.insert("", tk.END, iid=str(idx), values=values)
+            values = ["☑" if idx in self.selected else ""] + [self.rows[idx][j] for j in self.list_col_indices]
+            self.tree.insert("", tk.END, iid=str(idx), values=values, tags=(self._gattung_tag(idx),))
+
+    def on_toggle_all(self) -> None:
+        if self.selected and set(self.filtered) == self.selected:
+            self.selected.clear()
+        else:
+            self.selected = set(self.filtered)
+        self.refresh_tree()
+
+    def on_tree_click(self, event) -> None:
+        col = self.tree.identify_column(event.x)
+        row_id = self.tree.identify_row(event.y)
+        if col == "#1" and row_id:
+            idx = int(row_id)
+            if idx in self.selected:
+                self.selected.discard(idx)
+            else:
+                self.selected.add(idx)
+            self.tree.set(row_id, "auswahl", "☑" if idx in self.selected else "")
+            if self.detail_index == idx:
+                self.detail_mark_var.set(idx in self.selected)
 
     def on_sort(self, col: int) -> None:
         if self.sort_col == col:
@@ -392,6 +470,21 @@ class CrmApp(tk.Tk):
         head.pack(anchor=tk.W, pady=(0, 6))
         ttk.Button(self.detail_inner, text="Bei Google recherchieren...",
                    command=lambda: self.on_google_search()).pack(anchor=tk.W, pady=(0, 6))
+        self.detail_mark_var.set(self.detail_index in self.selected)
+        ttk.Checkbutton(self.detail_inner, text=" Fuer CSV-Export vormerken",
+                        variable=self.detail_mark_var,
+                        command=self.on_toggle_detail_mark).pack(anchor=tk.W, pady=(0, 6))
+
+    def on_toggle_detail_mark(self) -> None:
+        if self.detail_index is None:
+            return
+        if self.detail_mark_var.get():
+            self.selected.add(self.detail_index)
+        else:
+            self.selected.discard(self.detail_index)
+        if self.tree.exists(str(self.detail_index)):
+            self.tree.set(str(self.detail_index), "auswahl",
+                          "☑" if self.detail_index in self.selected else "")
         for title, idxs in self._sections_for_headers():
             box = ttk.LabelFrame(self.detail_inner, text=title, padding=6)
             box.pack(fill=tk.X, pady=4)
@@ -453,6 +546,7 @@ class CrmApp(tk.Tk):
             return
         for i in sorted(targets, reverse=True):
             del self.rows[i]
+            self.selected.discard(i)
         self.dirty = True
         self.detail_index = None
         self.apply_filter()
@@ -540,7 +634,7 @@ class CrmApp(tk.Tk):
         if not self.rows:
             messagebox.showinfo("CSV-Export", "Keine Daten zum Exportieren.")
             return
-        selected = [int(iid) for iid in self.tree.selection()]
+        selected = sorted(self.selected)
         dlg = tk.Toplevel(self)
         dlg.title("CSV-Export (Serienmails/-briefe)")
         dlg.geometry("560x520")
