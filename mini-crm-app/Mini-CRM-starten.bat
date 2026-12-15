@@ -25,6 +25,9 @@ exit /b 1
 
 :have_python
 echo Python: %PYEXE% >> "%LOG%"
+if not exist "%USERPROFILE%\Desktop\Mini-CRM.lnk" (
+    powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0make-shortcut.ps1" >> "%LOG%" 2>&1
+)
 %PYEXE% -c "import openpyxl" >nul 2>>"%LOG%"
 if errorlevel 1 goto install_openpyxl
 goto run_app
@@ -35,7 +38,9 @@ echo openpyxl fehlt - wird installiert >> "%LOG%"
 
 :run_app
 echo Starte App... >> "%LOG%"
-%PYEXE% "%~dp0crm_app.py"
+set "PYEXE_W=%PYEXE:python.exe=pythonw.exe%"
+if not exist "%PYEXE_W%" set "PYEXE_W=%PYEXE%"
+"%PYEXE_W%" "%~dp0crm_app.py"
 echo App beendet, Fehlercode %errorlevel% >> "%LOG%"
 echo Fertig. Bei Problemen siehe start-log.txt im selben Ordner.
 pause
