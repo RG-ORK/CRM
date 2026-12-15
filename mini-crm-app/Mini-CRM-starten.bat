@@ -1,4 +1,5 @@
 @echo off
+setlocal EnableDelayedExpansion
 chcp 65001 >nul
 cd /d "%~dp0"
 title Mini-CRM
@@ -38,9 +39,20 @@ echo openpyxl fehlt - wird installiert >> "%LOG%"
 
 :run_app
 echo Starte App... >> "%LOG%"
-set "PYEXE_W=%PYEXE:python.exe=pythonw.exe%"
-if not exist "%PYEXE_W%" set "PYEXE_W=%PYEXE%"
-"%PYEXE_W%" "%~dp0crm_app.py"
+set "PYEXE_W="
+if "%PYEXE%"=="py -3" (
+    for /f "delims=" %%P in ('py -3 -c "import sys; print(sys.executable)" 2^>nul') do set "REALPY=%%P"
+    if defined REALPY set "PYEXE_W=!REALPY:python.exe=pythonw.exe!"
+) else (
+    set "PYEXE_W=%PYEXE:python.exe=pythonw.exe%"
+)
+if not defined PYEXE_W set "PYEXE_W=%PYEXE%"
+echo pythonw: %PYEXE_W% >> "%LOG%"
+if exist "%PYEXE_W%" (
+    "%PYEXE_W%" "%~dp0crm_app.py"
+) else (
+    %PYEXE% "%~dp0crm_app.py"
+)
 echo App beendet, Fehlercode %errorlevel% >> "%LOG%"
 echo Fertig. Bei Problemen siehe start-log.txt im selben Ordner.
 pause
