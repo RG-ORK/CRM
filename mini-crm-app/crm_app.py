@@ -728,13 +728,89 @@ class CrmApp(tk.Tk):
             t.insert("1.0", voll)
             t.grid(row=2, column=1, sticky=tk.EW, padx=4, pady=2)
             box.columnconfigure(1, weight=1)
+            ttk.Button(box, text="Anfrage löschen",
+                       command=lambda jj=j: self.on_delete_anfrage(jj)).grid(row=3, column=1, sticky=tk.W, pady=4)
+            mv = ttk.Frame(box)
+            mv.grid(row=3, column=1, sticky=tk.E, pady=4)
+            ttk.Button(mv, text="▲", width=2,
+                       command=lambda jj=j: self.on_move_anfrage(jj, -1)).pack(side=tk.LEFT)
+            ttk.Button(mv, text="▼", width=2,
+                       command=lambda jj=j: self.on_move_anfrage(jj, 1)).pack(side=tk.LEFT, padx=2)
             self.anfrage_widgets.append((j, datum_var, betr_var, t))
         if not indices:
             ttk.Label(self.anfragen_tab_inner, text="Keine Anfragen zugeordnet.").pack(anchor=tk.W)
-        ttk.Button(self.anfragen_tab_inner, text="Anfragen-Änderungen übernehmen",
-                   command=self._commit_anfragen).pack(anchor=tk.W, pady=8)
+        btnrow = ttk.Frame(self.anfragen_tab_inner)
+        btnrow.pack(fill=tk.X, pady=8)
+        ttk.Button(btnrow, text="Anfragen-Änderungen übernehmen",
+                   command=self._commit_anfragen).pack(side=tk.LEFT)
+        ttk.Button(btnrow, text="Neue Anfrage hinzufügen …",
+                   command=self.on_add_anfrage).pack(side=tk.LEFT, padx=8)
+        ttk.Button(btnrow, text="Nach Datum sortieren (neueste zuerst)",
+                   command=self.on_sort_anfragen).pack(side=tk.LEFT, padx=8)
         if hasattr(self, "detail_notebook"):
             self.detail_notebook.tab(1, text=f"Anfragen ({len(indices)})")
+
+    def on_delete_anfrage(self, j: int) -> None:
+        if not (0 <= j < len(self.anfragen_rows)):
+            return
+        if not messagebox.askyesno("Anfrage löschen", "Diese Anfrage wirklich löschen?", parent=self.detail_win):
+            return
+        del self.anfragen_rows[j]
+        self.dirty = True
+        self._fill_anfragen_tab()
+        self._set_status("Anfrage gelöscht (noch nicht gespeichert – Strg+S).")
+
+    def on_move_anfrage(self, j: int, delta: int) -> None:
+        k = j + delta
+        if not (0 <= j < len(self.anfragen_rows)) or not (0 <= k < len(self.anfragen_rows)):
+            return
+        self.anfragen_rows[j], self.anfragen_rows[k] = self.anfragen_rows[k], self.anfragen_rows[j]
+        self.dirty = True
+        self._fill_anfragen_tab()
+
+    def on_sort_anfragen(self) -> None:
+        ai = {h: i for i, h in enumerate(self.anfragen_headers)}
+        di = ai.get("Datum", -1)
+        from datetime import datetime
+        def key(a):
+            v = a[di] if 0 <= di < len(a) else ""
+            for fmt in ("%d.%m.%Y", "%Y-%m-%d", "%d.%m.%y"):
+                try:
+                    return (True, datetime.strptime(v.strip(), fmt).timestamp())
+                except ValueError:
+                    pass
+            return (False, 0)  # ohne Datum ans Ende
+        self.anfragen_rows.sort(key=key, reverse=True)
+        self.dirty = True
+        self._fill_anfragen_tab()
+        self._set_status("Anfragen chronologisch sortiert (neueste zuerst, noch nicht gespeichert – Strg+S).")
+
+    def on_add_anfrage(self) -> None:
+        if self.detail_index is None:
+            return
+        row = self.rows[self.detail_index]
+        def g(name):
+            return row[self.headers.index(name)] if name in self.headers and self.headers.index(name) < len(row) else ""
+        ai = {h: i for i, h in enumerate(self.anfragen_headers)}
+        new = [""] * len(self.anfragen_headers)
+        if "Nr." in ai:
+            nums = []
+            for a in self.anfragen_rows:
+                try:
+                    nums.append(int(str(a[ai["Nr."]]).strip()))
+                except (ValueError, IndexError):
+                    pass
+            new[ai["Nr."]] = str(max(nums) + 1 if nums else 1)
+        if "Zugeordneter Kontakt" in ai:
+            new[ai["Zugeordneter Kontakt"]] = " ".join(x for x in [g("Vorname"), g("Nachname")] if x)
+        if "E-Mail" in ai:
+            new[ai["E-Mail"]] = g("E-Mail")
+        if "Absender" in ai:
+            new[ai["Absender"]] = " ".join(x for x in [g("Vorname"), g("Nachname")] if x)
+        self.anfragen_rows.append(new)
+        self.dirty = True
+        self._fill_anfragen_tab()
+        self._set_status("Neue Anfrage angelegt (noch nicht gespeichert – Strg+S).")
 
     def _commit_anfragen(self) -> None:
         ai = {h: i for i, h in enumerate(self.anfragen_headers)}
