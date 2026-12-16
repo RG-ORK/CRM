@@ -1102,18 +1102,35 @@ class CrmApp(tk.Tk):
                 return accs
         return [DEFAULT_OUTLOOK_ACCOUNT.lower()]
 
-    def _load_seen(self) -> set:
+    def _load_seen(self) -> tuple[set, "object | None"]:
+        """Liefert (gesehene Mails, last-sync-Zeitstempel oder None)."""
+        from datetime import datetime
         path = os.path.join(os.path.dirname(os.path.abspath(__file__)), OUTLOOK_SEEN_FILE)
+        keys, last_sync = set(), None
         try:
             with open(path, encoding="utf-8") as f:
-                return {tuple(l.rstrip("\n").split("|", 1)) for l in f if "|" in l}
+                for l in f:
+                    l = l.rstrip("\n")
+                    if l.startswith("# last-sync:"):
+                        try:
+                            last_sync = datetime.fromisoformat(l.split(":", 1)[1].strip())
+                        except ValueError:
+                            pass
+                    elif "|" in l:
+                        keys.add(tuple(l.split("|", 1)))
         except OSError:
-            return set()
+            pass
+        return keys, last_sync
 
-    def _save_seen(self, keys: set) -> None:
+    def _save_seen(self, keys: set, last_sync=None) -> None:
+        from datetime import datetime
         path = os.path.join(os.path.dirname(os.path.abspath(__file__)), OUTLOOK_SEEN_FILE)
-        with open(path, "a", encoding="utf-8") as f:
-            for k in sorted(keys):
+        old, _ = self._load_seen()
+        all_keys = old | set(keys)
+        with open(path, "w", encoding="utf-8") as f:
+            if last_sync is not None:
+                f.write("# last-sync: " + last_sync.isoformat(timespec="seconds") + "\n")
+            for k in sorted(all_keys):
                 f.write(f"{k[0]}|{k[1]}\n")
 
     # ---------------------------------------------------------- Outlook-Abgleich
@@ -1171,7 +1188,8 @@ class CrmApp(tk.Tk):
             em = a[ai["E-Mail"]] if "E-Mail" in ai and ai["E-Mail"] < len(a) else ""
             bet = a[ai["Betreff"]] if "Betreff" in ai and ai["Betreff"] < len(a) else ""
             existing_keys.add((em.strip().lower(), bet.strip().lower()))
-        seen = self._load_seen()
+        seen, last_sync = self._load_seen()
+        max_rt = max((_rt(m) for m in items), default=0.0)
         contact_by_email = {}
         ei = self.headers.index("E-Mail") if "E-Mail" in self.headers else -1
         ni = [self.headers.index(n) for n in ("Vorname", "Nachname") if n in self.headers]
@@ -1192,6 +1210,8 @@ class CrmApp(tk.Tk):
                 bet = (m.Subject or "").strip()
                 if (email, bet) in existing_keys or (email, bet) in seen:
                     continue
+                if last_sync is not None and _rt(m) <= last_sync.timestamp():
+                    continue  # inkrementell: nur Mails seit letztem Abgleich
                 body = (m.Body or "").strip().replace("\r\n", " ").replace("\n", " ")
                 try:
                     datum = m.ReceivedTime.strftime("%d.%m.%Y %H:%M")
@@ -1227,16 +1247,24 @@ class CrmApp(tk.Tk):
         canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
         sb.pack(side=tk.RIGHT, fill=tk.Y)
         checks = []
+        btn_var = tk.StringVar()
+        def update_btn() -> None:
+            n = sum(1 for v, _ in checks if v.get())
+            btn_var.set(f"{n} von {len(candidates)} ausgewählten Mails als Anfragen übernehmen")
         for c in candidates:
-            v = tk.BooleanVar(value=True)
+            v = tk.BooleanVar(value=False)
+            v.trace_add("write", lambda *a: update_btn())
             checks.append((v, c))
             ttk.Checkbutton(inner, variable=v,
                             text=f"{c['datum']}  {c['absender']} <{c['email']}>: {c['betreff']}"
-                                 + (f"  → Kontakt: {c['kontakt']}" if c['kontakt'] else "  (kein Kontakt-Match)")
+                                 + (f"  → Kontakt: {c['kontakt']}" if c['kontakt'] else "  (kein Kontakt-Match → neuer Datensatz)")
                             ).pack(anchor=tk.W, pady=1)
+        update_btn()
 
         def mark_seen() -> None:
-            self._save_seen({(c["email"], c["betreff"]) for _, c in checks})
+            from datetime import datetime
+            self._save_seen({(c["email"], c["betreff"]) for _, c in checks},
+                            last_sync=datetime.fromtimestamp(max_rt) if max_rt else None)
 
         def on_dlg_close() -> None:
             mark_seen()
@@ -1244,6 +1272,7 @@ class CrmApp(tk.Tk):
 
         def do_sync() -> None:
             n = 0
+            new_contacts = 0
             nums = []
             for a in self.anfragen_rows:
                 try:
@@ -1254,6 +1283,23 @@ class CrmApp(tk.Tk):
             for v, c in checks:
                 if not v.get():
                     continue
+                kontakt = c["kontakt"]
+                if not kontakt:
+                    # unbekannter Absender: neuen Kontakt anlegen
+                    parts = c["absender"].split()
+                    vor = parts[0] if parts else ""
+                    nach = " ".join(parts[1:]) if len(parts) > 1 else ""
+                    kontakt = " ".join(x for x in [vor, nach] if x)
+                    new_row = [""] * len(self.headers)
+                    def cput(name, val):
+                        if name in self.headers:
+                            new_row[self.headers.index(name)] = val
+                    cput("Vorname", vor)
+                    cput("Nachname", nach)
+                    cput("E-Mail", c["email"])
+                    cput("Kategorie", "B")
+                    self.rows.append(new_row)
+                    new_contacts += 1
                 row = [""] * len(self.anfragen_headers)
                 def put(name, val):
                     if name in ai:
@@ -1261,7 +1307,7 @@ class CrmApp(tk.Tk):
                 put("Nr.", str(next_nr)); next_nr += 1
                 put("Absender", c["absender"])
                 put("E-Mail", c["email"])
-                put("Zugeordneter Kontakt", c["kontakt"])
+                put("Zugeordneter Kontakt", kontakt)
                 put("Betreff", c["betreff"])
                 put("Textauszug (Anfang, gekürzt)", c["body"])
                 put("Datum", c["datum"])
@@ -1272,10 +1318,12 @@ class CrmApp(tk.Tk):
             self.dirty = True
             mark_seen()
             dlg.destroy()
-            self._set_status(f"Outlook-Abgleich: {n} Anfragen übernommen (noch nicht gespeichert – Strg+S).")
-            messagebox.showinfo("Outlook-Abgleich", f"{n} Mails als Anfragen übernommen.\nMit Strg+S speichern.")
+            self.apply_filter()
+            self._set_status(f"Outlook-Abgleich: {n} Anfragen übernommen, {new_contacts} neue Kontakte (noch nicht gespeichert – Strg+S).")
+            messagebox.showinfo("Outlook-Abgleich",
+                                f"{n} Mails als Anfragen übernommen, {new_contacts} neue Kontakte angelegt.\nMit Strg+S speichern.")
 
-        ttk.Button(dlg, text=f"{len(candidates)} Mails als Anfragen übernehmen", command=do_sync).pack(pady=8)
+        ttk.Button(dlg, textvariable=btn_var, command=do_sync).pack(pady=8)
         dlg.protocol("WM_DELETE_WINDOW", on_dlg_close)
 
     # ---------------------------------------------------------- Import
