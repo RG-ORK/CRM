@@ -110,26 +110,40 @@ class CrmApp(tk.Tk):
 
     # ---------------------------------------------------------- Aufbau
     def _build_toolbar(self) -> None:
-        bar = ttk.Frame(self, padding=6)
+        bar = ttk.Frame(self, padding=(10, 8))
         bar.pack(side=tk.TOP, fill=tk.X)
-        ttk.Label(bar, text="Datei: " + AUTO_FILE).pack(side=tk.LEFT)
-        ttk.Separator(bar, orient=tk.VERTICAL).pack(side=tk.LEFT, fill=tk.Y, padx=8)
-        ttk.Button(bar, text="Speichern", command=self.on_save).pack(side=tk.LEFT, padx=4)
-        ttk.Button(bar, text="Speichern unter…", command=self.on_save_as).pack(side=tk.LEFT)
-        ttk.Separator(bar, orient=tk.VERTICAL).pack(side=tk.LEFT, fill=tk.Y, padx=8)
-        ttk.Label(bar, text="Blatt:").pack(side=tk.LEFT)
+
+        def add_group(title: str) -> ttk.Frame:
+            g = ttk.Frame(bar)
+            g.pack(side=tk.LEFT, padx=(0, 14))
+            ttk.Label(g, text=title, font=("TkDefaultFont", 9, "bold")).pack(anchor=tk.W)
+            row = ttk.Frame(g)
+            row.pack(fill=tk.X)
+            return row
+
+        def btn(parent, text, cmd) -> None:
+            ttk.Button(parent, text=text, command=cmd, padding=(10, 5)).pack(side=tk.LEFT, padx=2, pady=2)
+
+        g = add_group("Datei")
+        btn(g, "Speichern", self.on_save)
+        btn(g, "Speichern unter …", self.on_save_as)
+        ttk.Label(g, text="Blatt:").pack(side=tk.LEFT, padx=(8, 2))
         self.sheet_var = tk.StringVar()
-        self.sheet_box = ttk.Combobox(bar, textvariable=self.sheet_var, state="readonly", width=14)
-        self.sheet_box.pack(side=tk.LEFT, padx=4)
+        self.sheet_box = ttk.Combobox(g, textvariable=self.sheet_var, state="readonly", width=14)
+        self.sheet_box.pack(side=tk.LEFT, padx=2)
         self.sheet_box.bind("<<ComboboxSelected>>", lambda e: self.on_sheet_change())
-        ttk.Separator(bar, orient=tk.VERTICAL).pack(side=tk.LEFT, fill=tk.Y, padx=8)
-        ttk.Button(bar, text="Neuer Datensatz …", command=self.on_wizard).pack(side=tk.LEFT)
-        ttk.Button(bar, text="Importieren …", command=self.on_import).pack(side=tk.LEFT, padx=4)
-        ttk.Button(bar, text="Feld hinzufügen …", command=self.on_add_column).pack(side=tk.LEFT, padx=4)
-        ttk.Button(bar, text="Feldinhalte definieren …", command=self.on_field_config).pack(side=tk.LEFT, padx=4)
-        ttk.Button(bar, text="CSV-Export...", command=self.on_export_csv).pack(side=tk.LEFT, padx=4)
+
+        g = add_group("Datensätze")
+        btn(g, "Neuer Datensatz …", self.on_wizard)
+        btn(g, "Importieren …", self.on_import)
+        btn(g, "Feld hinzufügen …", self.on_add_column)
+        btn(g, "Feldinhalte definieren …", self.on_field_config)
+
+        g = add_group("Ausgabe")
+        btn(g, "CSV-Export …", self.on_export_csv)
+
         self.status = ttk.Label(bar, text="Keine Datei geladen.", anchor=tk.E)
-        self.status.pack(side=tk.RIGHT)
+        self.status.pack(side=tk.RIGHT, padx=8)
 
     def _build_main(self) -> None:
         self.paned = ttk.PanedWindow(self, orient=tk.HORIZONTAL)
@@ -538,10 +552,16 @@ class CrmApp(tk.Tk):
         """Fragt bei ungespeicherten Detail-Aenderungen nach. True = Verlassen erlaubt."""
         if not self._detail_has_changes():
             return True
+        parent = self.detail_win if (self.detail_win is not None and self.detail_win.winfo_exists()) else self
+        try:
+            parent.lift()
+            parent.focus_force()
+        except tk.TclError:
+            pass
         ans = messagebox.askyesnocancel(
             "Ungespeicherte Änderungen",
             "Änderungen am Datensatz übernehmen und speichern?",
-            parent=self)
+            parent=parent)
         if ans is None:
             return False
         if ans:
@@ -600,7 +620,19 @@ class CrmApp(tk.Tk):
     def on_close(self) -> None:
         if not self._prompt_detail_changes():
             return
+        if self.detail_win is not None:
+            try:
+                self.detail_win.destroy()
+            except tk.TclError:
+                pass
+            self.detail_win = None
+            self.detail_inner = None
         if self.dirty:
+            try:
+                self.lift()
+                self.focus_force()
+            except tk.TclError:
+                pass
             ans = messagebox.askyesnocancel("Ungespeicherte Änderungen",
                                             "Vor dem Beenden speichern?", parent=self)
             if ans is None:
