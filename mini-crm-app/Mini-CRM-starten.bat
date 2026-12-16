@@ -30,6 +30,8 @@ echo Python: %PYEXE% >> "%LOG%"
 if errorlevel 1 (
     echo [auto-install] pywin32 wird installiert (einmalig)... >> "%LOG%"
     %PYEXE% -m pip install --user pywin32 >> "%LOG%" 2>&1
+) else (
+    %PYEXE% -m pip install --user -U pywin32 --quiet >> "%LOG%" 2>&1
 )
 if not exist "%USERPROFILE%\Desktop\Mini-CRM.lnk" (
     powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0make-shortcut.ps1" >> "%LOG%" 2>&1

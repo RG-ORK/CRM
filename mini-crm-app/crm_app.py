@@ -19,6 +19,10 @@ APP_TITLE = "Mini-CRM (Off Road Kids)"
 # Fest verdrahtete CRM-Datei (liegt neben der App; wird beim Start automatisch geladen)
 AUTO_FILE = "pr-kontakte-off-road-kids-mini-crm-aus-dem-posteingang.xlsx"
 
+# Outlook-Konten fuer den Abgleich (eine E-Mail-Adresse pro Zeile)
+OUTLOOK_ACCOUNTS_FILE = "outlook-konten.txt"
+DEFAULT_OUTLOOK_ACCOUNT = "ralph.gravenstein@offroadkids.de"
+
 # Legende als fester Text (Inhalt des Blatts "Legende")
 LEGEND_TEXT = """Kategorie: A = journalistische Anfrage/Redaktionskontakt; B = PR-relevanter Kontakt ohne direkte Anfrage
 Gattung / Gattungsdetail: Gattung = Hauptkategorie (Print, Radio, TV/Film, Online/Games, Podcast, Medien-Event, Medienhaus, Creator, CSR/Wirtschaft, Sport, Politik, Bildung/Wissenschaft, Kultur, Netzwerk, Fachverband, Fachmedium, Fachstelle, Dienstleister, Agentur, Messe, Verein); Gattungsdetail = Ausdifferenzierung (z. B. Frauenzeitschriften, Newsmagazin, Tageszeitung)
@@ -1087,6 +1091,15 @@ class CrmApp(tk.Tk):
 
         ttk.Button(dlg, text="Speichern", command=save).pack(pady=8)
 
+    def _outlook_accounts(self) -> list[str]:
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), OUTLOOK_ACCOUNTS_FILE)
+        if os.path.exists(path):
+            with open(path, encoding="utf-8") as f:
+                accs = [l.strip().lower() for l in f if l.strip() and not l.startswith("#")]
+            if accs:
+                return accs
+        return [DEFAULT_OUTLOOK_ACCOUNT.lower()]
+
     # ---------------------------------------------------------- Outlook-Abgleich
     def on_outlook_sync(self) -> None:
         try:
@@ -1101,9 +1114,37 @@ class CrmApp(tk.Tk):
         try:
             outlook = win32com.client.Dispatch("Outlook.Application")
             ns = outlook.GetNamespace("MAPI")
-            inbox = ns.GetDefaultFolder(6)  # Posteingang
-            items = list(inbox.Items)
-            items.sort(key=lambda m: m.ReceivedTime, reverse=True)
+            accounts = self._outlook_accounts()
+            stores = []
+            try:
+                for acc in ns.Accounts:
+                    smtp = (acc.SmtpAddress or "").strip().lower()
+                    if not accounts or smtp in accounts:
+                        try:
+                            stores.append((smtp or acc.DisplayName, acc.DeliveryStore.GetDefaultFolder(6)))
+                        except Exception:
+                            pass
+            except Exception:
+                pass
+            if not stores:
+                stores = [("", ns.GetDefaultFolder(6))]
+            if len(stores) > 1 and accounts:
+                names = [s[0] for s in stores]
+                choice = simpledialog.askstring(
+                    "Outlook-Abgleich",
+                    "Postfach wählen:\n" + "\n".join(names), parent=self)
+                if choice:
+                    stores = [s for s in stores if s[0] == choice.strip().lower()] or stores
+            items = []
+            for _name, inbox in stores:
+                for m in inbox.Items:
+                    items.append(m)
+            def _rt(m):
+                try:
+                    return m.ReceivedTime.timestamp()
+                except Exception:
+                    return 0.0
+            items.sort(key=_rt, reverse=True)
         except Exception as exc:
             messagebox.showerror("Outlook-Abgleich", f"Postfach kann nicht gelesen werden:\n{exc}")
             return
