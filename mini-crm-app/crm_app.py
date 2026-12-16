@@ -136,28 +136,22 @@ class CrmApp(tk.Tk):
         self.paned.pack(fill=tk.BOTH, expand=True, padx=6, pady=6)
         self.filter_frame = ttk.Frame(self.paned, padding=6)
         self.list_frame = ttk.Frame(self.paned, padding=6)
-        self.detail_frame = ttk.Frame(self.paned, padding=6)
         self.paned.add(self.filter_frame, weight=1)
-        self.paned.add(self.list_frame, weight=2)
-        self.paned.add(self.detail_frame, weight=3)
+        self.paned.add(self.list_frame, weight=3)
         self.paned.bind("<Configure>", lambda e: self.after(30, self._fix_sashes))
         self._build_filters()
         self._build_list()
-        self._build_detail()
+        self._init_detail_state()
         self.after(200, self._fix_sashes)
 
     def _fix_sashes(self) -> None:
-        # Rechte Detailspalte immer vollstaendig sichtbar (feste Breite),
-        # Filter und Liste teilen sich den Rest.
+        # Nur noch zwei Spalten: Filter links (~18 %), Liste volle Breite rechts.
         w = self.paned.winfo_width()
         if w < 400:
             return
-        detail_w = 600
-        s0 = max(180, int(w * 0.16))
-        s1 = max(s0 + 220, w - detail_w)
+        s0 = max(200, int(w * 0.18))
         try:
             self.paned.sashpos(0, s0)
-            self.paned.sashpos(1, s1)
         except tk.TclError:
             pass
 
@@ -298,20 +292,9 @@ class CrmApp(tk.Tk):
         self.tree.bind("<<TreeviewSelect>>", lambda e: self.on_select())
         self.tree.bind("<Button-1>", self.on_tree_click)
 
-    def _build_detail(self) -> None:
-        f = self.detail_frame
-        ttk.Label(f, text="Details", font=("TkDefaultFont", 11, "bold")).pack(anchor=tk.W)
-        self.detail_canvas = tk.Canvas(f, highlightthickness=0)
-        vsb = ttk.Scrollbar(f, orient=tk.VERTICAL, command=self.detail_canvas.yview)
-        self.detail_inner = ttk.Frame(self.detail_canvas)
-        self.detail_inner.bind("<Configure>",
-                               lambda e: self.detail_canvas.configure(scrollregion=self.detail_canvas.bbox("all")))
-        self.detail_canvas.create_window((0, 0), window=self.detail_inner, anchor=tk.NW)
-        self.detail_canvas.configure(yscrollcommand=vsb.set)
-        self.detail_canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-        vsb.pack(side=tk.RIGHT, fill=tk.Y)
-        self.detail_empty = ttk.Label(self.detail_inner,
-                                      text="Datensatz in der Mitte auswählen.")
+    def _init_detail_state(self) -> None:
+        self.detail_win: tk.Toplevel | None = None
+        self.detail_inner: ttk.Frame | None = None
         self.detail_entries: dict[int, tk.StringVar] = {}
         self.detail_texts: dict[int, tk.Text] = {}
 
@@ -573,13 +556,45 @@ class CrmApp(tk.Tk):
         if not sel:
             return
         new = int(sel[0])
-        if new == self.detail_index:
+        if new == self.detail_index and self.detail_win is not None:
+            try:
+                self.detail_win.lift()
+            except tk.TclError:
+                pass
             return
         if not self._prompt_detail_changes():
             if self.detail_index is not None and self.tree.exists(str(self.detail_index)):
                 self.tree.selection_set(str(self.detail_index))
             return
         self.detail_index = new
+        self.open_detail_popup()
+
+    def open_detail_popup(self) -> None:
+        """Detailansicht als eigenes Fenster (Tabs: Details – später Historie etc.)."""
+        if self.detail_win is not None:
+            try:
+                if self.detail_win.winfo_exists():
+                    self.detail_win.destroy()
+            except tk.TclError:
+                pass
+        win = tk.Toplevel(self)
+        win.geometry("760x640")
+        win.minsize(560, 420)
+        self.detail_win = win
+        notebook = ttk.Notebook(win)
+        notebook.pack(fill=tk.BOTH, expand=True, padx=6, pady=6)
+        tab = ttk.Frame(notebook, padding=6)
+        notebook.add(tab, text="Details")
+        canvas = tk.Canvas(tab, highlightthickness=0)
+        vsb = ttk.Scrollbar(tab, orient=tk.VERTICAL, command=canvas.yview)
+        self.detail_inner = ttk.Frame(canvas)
+        self.detail_inner.bind("<Configure>",
+                               lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
+        canvas.create_window((0, 0), window=self.detail_inner, anchor=tk.NW)
+        canvas.configure(yscrollcommand=vsb.set)
+        canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        vsb.pack(side=tk.RIGHT, fill=tk.Y)
+        win.protocol("WM_DELETE_WINDOW", self.on_detail_close)
         self._render_detail()
 
     def on_close(self) -> None:
@@ -608,14 +623,30 @@ class CrmApp(tk.Tk):
             groups.append((SONSTIGES, rest))
         return groups
 
+    def on_detail_close(self) -> None:
+        if self._prompt_detail_changes():
+            if self.detail_win is not None:
+                try:
+                    self.detail_win.destroy()
+                except tk.TclError:
+                    pass
+            self.detail_win = None
+            self.detail_inner = None
+
     def _render_detail(self) -> None:
+        if self.detail_inner is None:
+            return
         for w in self.detail_inner.winfo_children():
             w.destroy()
         self.detail_entries.clear()
         self.detail_texts.clear()
         if self.detail_index is None or self.detail_index >= len(self.rows):
-            ttk.Label(self.detail_inner, text="Datensatz in der Mitte auswählen.").pack(anchor=tk.W)
             return
+        if self.detail_win is not None:
+            row0 = self.rows[self.detail_index]
+            vor0 = row0[self.headers.index("Vorname")] if "Vorname" in self.headers else ""
+            nach0 = row0[self.headers.index("Nachname")] if "Nachname" in self.headers else ""
+            self.detail_win.title(" – ".join(p for p in [APP_TITLE, " ".join(x for x in [vor0, nach0] if x)] if p))
         row = self.rows[self.detail_index]
         vor = row[self.headers.index("Vorname")] if "Vorname" in self.headers else ""
         nach = row[self.headers.index("Nachname")] if "Nachname" in self.headers else ""
