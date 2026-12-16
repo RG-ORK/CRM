@@ -47,9 +47,12 @@ SECTIONS = [
     ("Adresse", ["Straße & Nr.", "Adresszusatz", "PLZ", "Ort",
                  "Postfach", "Bemerkung zu Adresse"]),
     ("Inhalt", ["Themenbezüge", "Anliegen (Beleg aus Mails)", "Textauszug (Anfang, gekürzt)",
-                "Mails im Posteingang", "Notizen"]),
+                "Notizen"]),
 ]
 SONSTIGES = "Sonstiges"
+
+# Felder, die in der App nicht angezeigt werden (bleiben in der xlsx erhalten)
+HIDDEN_FIELDS = ["Mails im Posteingang"]
 
 # Spalten, die in der Ergebnisliste angezeigt werden (bevorzugt)
 PREFERRED_LIST_COLS = ["Kategorie", "Anrede", "Titel", "Vorname", "Nachname",
@@ -653,13 +656,15 @@ class CrmApp(tk.Tk):
     def _sections_for_headers(self) -> list[tuple[str, list[int]]]:
         assigned: dict[int, str] = {}
         groups = []
+        hidden = set(self.headers.index(h) for h in HIDDEN_FIELDS if h in self.headers)
         for title, names in SECTIONS:
-            idxs = [self.headers.index(n) for n in names if n in self.headers]
+            idxs = [self.headers.index(n) for n in names
+                    if n in self.headers and self.headers.index(n) not in hidden]
             for i in idxs:
                 assigned[i] = title
             if idxs:
                 groups.append((title, idxs))
-        rest = [i for i in range(len(self.headers)) if i not in assigned]
+        rest = [i for i in range(len(self.headers)) if i not in assigned and i not in hidden]
         if rest:
             groups.append((SONSTIGES, rest))
         return groups
