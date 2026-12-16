@@ -1203,7 +1203,7 @@ class CrmApp(tk.Tk):
                 except Exception:
                     return 0.0
             items.sort(key=_rt, reverse=True)
-            prog.destroy()
+            prog.update()
         except Exception as exc:
             try:
                 prog.destroy()
@@ -1260,6 +1260,9 @@ class CrmApp(tk.Tk):
                 })
             except Exception:
                 continue
+        prog.update()
+        prog.destroy()
+        prog = None
         if not candidates:
             messagebox.showinfo("Outlook-Abgleich", "Keine neuen Mails gefunden (alle bereits erfasst).")
             return
