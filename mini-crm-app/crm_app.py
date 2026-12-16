@@ -353,7 +353,7 @@ class CrmApp(tk.Tk):
                 self.anfragen_headers = a["headers"]
                 self.anfragen_rows = a["rows"]
                 self.anfragen_header_row = a["header_row"]
-                for col in ("Datum", "Anfragetext (voll)"):
+                for col in ("Datum", "Anfragetext (voll)", "Outlook-Link (EntryID)"):
                     if col not in self.anfragen_headers:
                         self.anfragen_headers.append(col)
                         for r in self.anfragen_rows:
@@ -748,6 +748,10 @@ class CrmApp(tk.Tk):
                        command=lambda jj=j: self.on_move_anfrage(jj, -1)).pack(side=tk.LEFT)
             ttk.Button(mv, text="▼", width=2,
                        command=lambda jj=j: self.on_move_anfrage(jj, 1)).pack(side=tk.LEFT, padx=2)
+            eid = a[ai["Outlook-Link (EntryID)"]] if "Outlook-Link (EntryID)" in ai and ai["Outlook-Link (EntryID)"] < len(a) else ""
+            if eid:
+                ttk.Button(box, text="In Outlook öffnen",
+                           command=lambda e=eid: self.on_open_in_outlook(e)).grid(row=4, column=1, sticky=tk.W, pady=2)
             self.anfrage_widgets.append((j, datum_var, betr_var, t))
         if not indices:
             ttk.Label(self.anfragen_tab_inner, text="Keine Anfragen zugeordnet.").pack(anchor=tk.W)
@@ -771,6 +775,20 @@ class CrmApp(tk.Tk):
         self.dirty = True
         self._fill_anfragen_tab()
         self._set_status("Anfrage gelöscht (noch nicht gespeichert – Strg+S).")
+
+    def on_open_in_outlook(self, entry_id: str) -> None:
+        try:
+            import win32com.client
+        except ImportError:
+            messagebox.showinfo("Outlook", "pywin32 fehlt – bitte App neu starten (Auto-Installation).",
+                                parent=self.detail_win)
+            return
+        try:
+            outlook = win32com.client.Dispatch("Outlook.Application")
+            ns = outlook.GetNamespace("MAPI")
+            ns.GetItemFromID(entry_id).Display()
+        except Exception as exc:
+            messagebox.showerror("Outlook", f"Mail kann nicht geöffnet werden:\n{exc}", parent=self.detail_win)
 
     def on_move_anfrage(self, j: int, delta: int) -> None:
         k = j + delta
@@ -1147,6 +1165,13 @@ class CrmApp(tk.Tk):
         try:
             outlook = win32com.client.Dispatch("Outlook.Application")
             ns = outlook.GetNamespace("MAPI")
+            prog = tk.Toplevel(self)
+            prog.title("Outlook-Abgleich")
+            ttk.Label(prog, text="Lese Postfach – bitte warten …", padding=12).pack()
+            pb = ttk.Progressbar(prog, mode="indeterminate", length=320)
+            pb.pack(padx=12, pady=8)
+            pb.start(12)
+            prog.update()
             accounts = self._outlook_accounts()
             stores = []
             try:
@@ -1178,7 +1203,12 @@ class CrmApp(tk.Tk):
                 except Exception:
                     return 0.0
             items.sort(key=_rt, reverse=True)
+            prog.destroy()
         except Exception as exc:
+            try:
+                prog.destroy()
+            except Exception:
+                pass
             messagebox.showerror("Outlook-Abgleich", f"Postfach kann nicht gelesen werden:\n{exc}")
             return
 
@@ -1214,12 +1244,17 @@ class CrmApp(tk.Tk):
                     continue  # inkrementell: nur Mails seit letztem Abgleich
                 body = (m.Body or "").strip().replace("\r\n", " ").replace("\n", " ")
                 try:
+                    entry_id = m.EntryID
+                except Exception:
+                    entry_id = ""
+                try:
                     datum = m.ReceivedTime.strftime("%d.%m.%Y %H:%M")
                 except Exception:
                     datum = ""
                 candidates.append({
-                    "email": email, "betreff": bet, "body": body[:300],
+                    "email": email, "betreff": bet, "body": body,
                     "datum": datum,
+                    "entry_id": entry_id,
                     "absender": (m.SenderName or ""),
                     "kontakt": contact_by_email.get(email, ""),
                 })
@@ -1309,10 +1344,11 @@ class CrmApp(tk.Tk):
                 put("E-Mail", c["email"])
                 put("Zugeordneter Kontakt", kontakt)
                 put("Betreff", c["betreff"])
-                put("Textauszug (Anfang, gekürzt)", c["body"])
+                put("Textauszug (Anfang, gekürzt)", c["body"][:300])
                 put("Datum", c["datum"])
+                put("Outlook-Link (EntryID)", c["entry_id"])
                 if "Anfragetext (voll)" in ai:
-                    row[ai["Anfragetext (voll)"]] = c["body"]
+                    row[ai["Anfragetext (voll)"]] = c["body"]  # voller Mailtext, keine Kürzung
                 self.anfragen_rows.append(row)
                 n += 1
             self.dirty = True
