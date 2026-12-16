@@ -308,6 +308,7 @@ class CrmApp(tk.Tk):
         self.detail_inner: ttk.Frame | None = None
         self.detail_entries: dict[int, tk.StringVar] = {}
         self.detail_texts: dict[int, tk.Text] = {}
+        self.anfrage_widgets: list = []
 
     # ---------------------------------------------------------- Datei
     def _auto_load(self) -> None:
@@ -335,11 +336,18 @@ class CrmApp(tk.Tk):
         # Anfragen-Blatt im Hintergrund laden ( fuer die Detailansicht )
         self.anfragen_headers = []
         self.anfragen_rows = []
+        self.anfragen_header_row = 1
         if "Anfragen" in self.sheet_names:
             try:
                 a = crm_core.load_sheet(self.file_path, "Anfragen")
                 self.anfragen_headers = a["headers"]
                 self.anfragen_rows = a["rows"]
+                self.anfragen_header_row = a["header_row"]
+                for col in ("Datum", "Anfragetext (voll)"):
+                    if col not in self.anfragen_headers:
+                        self.anfragen_headers.append(col)
+                        for r in self.anfragen_rows:
+                            r.append("")
             except Exception:
                 pass
 
@@ -379,6 +387,9 @@ class CrmApp(tk.Tk):
         crm_core.save_sheet(self.file_path, "Kontakte", self.headers, self.rows,
                             header_row=self.header_row,
                             title="Mini-CRM" if self.header_row > 1 else None)
+        if self.anfragen_headers:
+            crm_core.save_sheet(self.file_path, "Anfragen", self.anfragen_headers, self.anfragen_rows,
+                                header_row=self.anfragen_header_row)
         self.dirty = False
         self._set_status(f"Gespeichert: {os.path.basename(self.file_path)}")
 
@@ -600,12 +611,15 @@ class CrmApp(tk.Tk):
         vsb.pack(side=tk.RIGHT, fill=tk.Y)
         atab = ttk.Frame(notebook, padding=6)
         notebook.add(atab, text="Anfragen")
-        self.anfragen_tree = ttk.Treeview(atab, show="headings", height=14)
-        avsb = ttk.Scrollbar(atab, orient=tk.VERTICAL, command=self.anfragen_tree.yview)
-        self.anfragen_tree.configure(yscrollcommand=avsb.set)
-        self.anfragen_tree.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        acanvas = tk.Canvas(atab, highlightthickness=0)
+        avsb = ttk.Scrollbar(atab, orient=tk.VERTICAL, command=acanvas.yview)
+        self.anfragen_tab_inner = ttk.Frame(acanvas)
+        self.anfragen_tab_inner.bind("<Configure>",
+                                     lambda e: acanvas.configure(scrollregion=acanvas.bbox("all")))
+        acanvas.create_window((0, 0), window=self.anfragen_tab_inner, anchor=tk.NW)
+        acanvas.configure(yscrollcommand=avsb.set)
+        acanvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
         avsb.pack(side=tk.RIGHT, fill=tk.Y)
-        self.anfragen_tree.bind("<Double-1>", self.on_anfrage_open)
         win.protocol("WM_DELETE_WINDOW", self.on_detail_close)
         self._render_detail()
         self._fill_anfragen_tab()
@@ -662,7 +676,7 @@ class CrmApp(tk.Tk):
             self.detail_entries.clear()
             self.detail_texts.clear()
 
-    def _match_anfragen(self, idx: int) -> list[list[str]]:
+    def _match_anfragen(self, idx: int) -> list[int]:
         if not self.anfragen_headers or not self.anfragen_rows:
             return []
         row = self.rows[idx]
@@ -672,45 +686,70 @@ class CrmApp(tk.Tk):
         name = " ".join(x for x in [g("Vorname"), g("Nachname")] if x).strip().lower()
         ai = {h: i for i, h in enumerate(self.anfragen_headers)}
         out = []
-        for a in self.anfragen_rows:
+        for j, a in enumerate(self.anfragen_rows):
             amail = (a[ai["E-Mail"]] if "E-Mail" in ai and ai["E-Mail"] < len(a) else "").strip().lower()
             zug = (a[ai["Zugeordneter Kontakt"]] if "Zugeordneter Kontakt" in ai and ai["Zugeordneter Kontakt"] < len(a) else "").strip().lower()
             if email and amail and email in amail:
-                out.append(a)
+                out.append(j)
             elif name and zug and (name in zug or zug in name):
-                out.append(a)
+                out.append(j)
         return out
 
     def _fill_anfragen_tab(self) -> None:
-        if not hasattr(self, "anfragen_tree") or self.detail_index is None:
+        if self.detail_win is None or not hasattr(self, "anfragen_tab_inner") or self.detail_index is None:
             return
-        matches = self._match_anfragen(self.detail_index)
-        t = self.anfragen_tree
-        t.delete(*t.get_children())
-        cols = [h for h in ["Nr.", "Absender", "E-Mail", "Betreff", "Textauszug (Anfang, gekürzt)"] if h in self.anfragen_headers]
-        if not cols:
-            cols = self.anfragen_headers[:5]
-        cids = [f"a{i}" for i in range(len(cols))]
-        t["columns"] = cids
-        for i, h in enumerate(cols):
-            t.heading(f"a{i}", text=h)
-            t.column(f"a{i}", width=max(80, min(300, len(h) * 9 + 40)), stretch=True)
-        aidx = [self.anfragen_headers.index(h) for h in cols]
-        for j, a in enumerate(matches):
-            t.insert("", tk.END, iid=str(j), values=[a[i] if i < len(a) else "" for i in aidx])
-        if self.detail_win is not None and hasattr(self, "detail_notebook"):
-            self.detail_notebook.tab(1, text=f"Anfragen ({len(matches)})")
+        for w in self.anfragen_tab_inner.winfo_children():
+            w.destroy()
+        self.anfrage_widgets = []
+        row = self.rows[self.detail_index]
+        def g(name):
+            return row[self.headers.index(name)] if name in self.headers and self.headers.index(name) < len(row) else ""
+        name = " ".join(x for x in [g("Vorname"), g("Nachname")] if x) or g("Organisation")
+        ttk.Label(self.anfragen_tab_inner, text=f"Anfragen von: {name}",
+                  font=("TkDefaultFont", 11, "bold")).pack(anchor=tk.W, pady=(0, 8))
+        ai = {h: i for i, h in enumerate(self.anfragen_headers)}
+        indices = self._match_anfragen(self.detail_index)
+        for j in indices:
+            a = self.anfragen_rows[j]
+            nr = a[ai["Nr."]] if "Nr." in ai and ai["Nr."] < len(a) else str(j + 1)
+            box = ttk.LabelFrame(self.anfragen_tab_inner, text=f"Anfrage {nr}", padding=6)
+            box.pack(fill=tk.X, pady=4)
+            datum_var = tk.StringVar(value=a[ai["Datum"]] if "Datum" in ai and ai["Datum"] < len(a) else "")
+            ttk.Label(box, text="Datum:", width=10, anchor=tk.W).grid(row=0, column=0, sticky=tk.W)
+            ttk.Entry(box, textvariable=datum_var, width=20).grid(row=0, column=1, sticky=tk.W, padx=4)
+            betr_var = tk.StringVar(value=a[ai["Betreff"]] if "Betreff" in ai and ai["Betreff"] < len(a) else "")
+            ttk.Label(box, text="Betreff:", width=10, anchor=tk.W).grid(row=1, column=0, sticky=tk.W)
+            ttk.Entry(box, textvariable=betr_var, width=70).grid(row=1, column=1, sticky=tk.EW, padx=4)
+            ttk.Label(box, text="Anfragetext:", width=10, anchor=tk.NW).grid(row=2, column=0, sticky=tk.NW)
+            voll = a[ai["Anfragetext (voll)"]] if "Anfragetext (voll)" in ai and ai["Anfragetext (voll)"] < len(a) else ""
+            if not voll and "Textauszug (Anfang, gekürzt)" in ai and ai["Textauszug (Anfang, gekürzt)"] < len(a):
+                voll = a[ai["Textauszug (Anfang, gekürzt)"]]
+            t = tk.Text(box, width=80, height=8, wrap=tk.WORD)
+            t.insert("1.0", voll)
+            t.grid(row=2, column=1, sticky=tk.EW, padx=4, pady=2)
+            box.columnconfigure(1, weight=1)
+            self.anfrage_widgets.append((j, datum_var, betr_var, t))
+        if not indices:
+            ttk.Label(self.anfragen_tab_inner, text="Keine Anfragen zugeordnet.").pack(anchor=tk.W)
+        ttk.Button(self.anfragen_tab_inner, text="Anfragen-Änderungen übernehmen",
+                   command=self._commit_anfragen).pack(anchor=tk.W, pady=8)
+        if hasattr(self, "detail_notebook"):
+            self.detail_notebook.tab(1, text=f"Anfragen ({len(indices)})")
 
-    def on_anfrage_open(self, event) -> None:
-        sel = self.anfragen_tree.selection()
-        if not sel:
-            return
-        j = int(sel[0])
-        matches = self._match_anfragen(self.detail_index)
-        if j < len(matches):
-            a = matches[j]
-            text = "\n\n".join(f"{h}: {a[i] if i < len(a) else ''}" for i, h in enumerate(self.anfragen_headers))
-            messagebox.showinfo("Anfrage", text, parent=self.detail_win)
+    def _commit_anfragen(self) -> None:
+        ai = {h: i for i, h in enumerate(self.anfragen_headers)}
+        for j, datum_var, betr_var, t in self.anfrage_widgets:
+            a = self.anfragen_rows[j]
+            while len(a) < len(self.anfragen_headers):
+                a.append("")
+            if "Datum" in ai:
+                a[ai["Datum"]] = datum_var.get()
+            if "Betreff" in ai:
+                a[ai["Betreff"]] = betr_var.get()
+            if "Anfragetext (voll)" in ai:
+                a[ai["Anfragetext (voll)"]] = t.get("1.0", "end-1c")
+        self.dirty = True
+        self._set_status("Anfragen geändert (noch nicht gespeichert – Strg+S).")
 
     def _render_detail(self) -> None:
         if self.detail_inner is None:
