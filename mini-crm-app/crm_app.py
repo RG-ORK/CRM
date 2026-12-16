@@ -22,6 +22,8 @@ AUTO_FILE = "pr-kontakte-off-road-kids-mini-crm-aus-dem-posteingang.xlsx"
 # Outlook-Konten fuer den Abgleich (eine E-Mail-Adresse pro Zeile)
 OUTLOOK_ACCOUNTS_FILE = "outlook-konten.txt"
 DEFAULT_OUTLOOK_ACCOUNT = "ralph.gravenstein@offroadkids.de"
+# Bereits im Abgleich angezeigte Mails (Schlüssel "email|betreff"), damit nichts doppelt vorgeschlagen wird
+OUTLOOK_SEEN_FILE = "outlook-gesehen.txt"
 
 # Legende als fester Text (Inhalt des Blatts "Legende")
 LEGEND_TEXT = """Kategorie: A = journalistische Anfrage/Redaktionskontakt; B = PR-relevanter Kontakt ohne direkte Anfrage
@@ -1100,6 +1102,20 @@ class CrmApp(tk.Tk):
                 return accs
         return [DEFAULT_OUTLOOK_ACCOUNT.lower()]
 
+    def _load_seen(self) -> set:
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), OUTLOOK_SEEN_FILE)
+        try:
+            with open(path, encoding="utf-8") as f:
+                return {tuple(l.rstrip("\n").split("|", 1)) for l in f if "|" in l}
+        except OSError:
+            return set()
+
+    def _save_seen(self, keys: set) -> None:
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), OUTLOOK_SEEN_FILE)
+        with open(path, "a", encoding="utf-8") as f:
+            for k in sorted(keys):
+                f.write(f"{k[0]}|{k[1]}\n")
+
     # ---------------------------------------------------------- Outlook-Abgleich
     def on_outlook_sync(self) -> None:
         try:
@@ -1155,6 +1171,7 @@ class CrmApp(tk.Tk):
             em = a[ai["E-Mail"]] if "E-Mail" in ai and ai["E-Mail"] < len(a) else ""
             bet = a[ai["Betreff"]] if "Betreff" in ai and ai["Betreff"] < len(a) else ""
             existing_keys.add((em.strip().lower(), bet.strip().lower()))
+        seen = self._load_seen()
         contact_by_email = {}
         ei = self.headers.index("E-Mail") if "E-Mail" in self.headers else -1
         ni = [self.headers.index(n) for n in ("Vorname", "Nachname") if n in self.headers]
@@ -1173,12 +1190,16 @@ class CrmApp(tk.Tk):
                     email = m.SenderEmailAddress
                 email = (email or "").strip().lower()
                 bet = (m.Subject or "").strip()
-                if (email, bet) in existing_keys:
+                if (email, bet) in existing_keys or (email, bet) in seen:
                     continue
                 body = (m.Body or "").strip().replace("\r\n", " ").replace("\n", " ")
+                try:
+                    datum = m.ReceivedTime.strftime("%d.%m.%Y %H:%M")
+                except Exception:
+                    datum = ""
                 candidates.append({
                     "email": email, "betreff": bet, "body": body[:300],
-                    "datum": m.ReceivedTime.strftime("%d.%m.%Y %H:%M"),
+                    "datum": datum,
                     "absender": (m.SenderName or ""),
                     "kontakt": contact_by_email.get(email, ""),
                 })
@@ -1214,6 +1235,13 @@ class CrmApp(tk.Tk):
                                  + (f"  → Kontakt: {c['kontakt']}" if c['kontakt'] else "  (kein Kontakt-Match)")
                             ).pack(anchor=tk.W, pady=1)
 
+        def mark_seen() -> None:
+            self._save_seen({(c["email"], c["betreff"]) for _, c in checks})
+
+        def on_dlg_close() -> None:
+            mark_seen()
+            dlg.destroy()
+
         def do_sync() -> None:
             n = 0
             nums = []
@@ -1242,11 +1270,13 @@ class CrmApp(tk.Tk):
                 self.anfragen_rows.append(row)
                 n += 1
             self.dirty = True
+            mark_seen()
             dlg.destroy()
             self._set_status(f"Outlook-Abgleich: {n} Anfragen übernommen (noch nicht gespeichert – Strg+S).")
             messagebox.showinfo("Outlook-Abgleich", f"{n} Mails als Anfragen übernommen.\nMit Strg+S speichern.")
 
         ttk.Button(dlg, text=f"{len(candidates)} Mails als Anfragen übernehmen", command=do_sync).pack(pady=8)
+        dlg.protocol("WM_DELETE_WINDOW", on_dlg_close)
 
     # ---------------------------------------------------------- Import
     def on_import(self) -> None:
