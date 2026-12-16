@@ -141,6 +141,7 @@ class CrmApp(tk.Tk):
 
         g = add_group("Ausgabe")
         btn(g, "CSV-Export …", self.on_export_csv)
+        btn(g, "Outlook-Abgleich …", self.on_outlook_sync)
 
         self.status = ttk.Label(bar, text="Keine Datei geladen.", anchor=tk.E)
         self.status.pack(side=tk.RIGHT, padx=8)
@@ -1085,6 +1086,126 @@ class CrmApp(tk.Tk):
             self._set_status("Feld-Konfiguration gespeichert (feldconfig.json).")
 
         ttk.Button(dlg, text="Speichern", command=save).pack(pady=8)
+
+    # ---------------------------------------------------------- Outlook-Abgleich
+    def on_outlook_sync(self) -> None:
+        try:
+            import win32com.client  # noqa: F401
+        except ImportError:
+            messagebox.showinfo(
+                "Outlook-Abgleich",
+                "Das Modul 'pywin32' fehlt.\nInstallation einmalig:\n"
+                "  py -3 -m pip install --user pywin32\n"
+                "Danach die App neu starten.")
+            return
+        try:
+            outlook = win32com.client.Dispatch("Outlook.Application")
+            ns = outlook.GetNamespace("MAPI")
+            inbox = ns.GetDefaultFolder(6)  # Posteingang
+            items = list(inbox.Items)
+            items.sort(key=lambda m: m.ReceivedTime, reverse=True)
+        except Exception as exc:
+            messagebox.showerror("Outlook-Abgleich", f"Postfach kann nicht gelesen werden:\n{exc}")
+            return
+
+        ai = {h: i for i, h in enumerate(self.anfragen_headers)}
+        existing_keys = set()
+        for a in self.anfragen_rows:
+            em = a[ai["E-Mail"]] if "E-Mail" in ai and ai["E-Mail"] < len(a) else ""
+            bet = a[ai["Betreff"]] if "Betreff" in ai and ai["Betreff"] < len(a) else ""
+            existing_keys.add((em.strip().lower(), bet.strip().lower()))
+        contact_by_email = {}
+        ei = self.headers.index("E-Mail") if "E-Mail" in self.headers else -1
+        ni = [self.headers.index(n) for n in ("Vorname", "Nachname") if n in self.headers]
+        for r in self.rows:
+            if ei >= 0 and ei < len(r) and r[ei].strip():
+                for em in r[ei].split(";"):
+                    contact_by_email[em.strip().lower()] = " ".join(
+                        r[i] for i in ni if i < len(r) and r[i])
+
+        candidates = []
+        for m in items:
+            try:
+                if m.SenderEmailType == "EX":
+                    email = m.Sender.GetExchangeUser().PrimarySmtpAddress
+                else:
+                    email = m.SenderEmailAddress
+                email = (email or "").strip().lower()
+                bet = (m.Subject or "").strip()
+                if (email, bet) in existing_keys:
+                    continue
+                body = (m.Body or "").strip().replace("\r\n", " ").replace("\n", " ")
+                candidates.append({
+                    "email": email, "betreff": bet, "body": body[:300],
+                    "datum": m.ReceivedTime.strftime("%d.%m.%Y %H:%M"),
+                    "absender": (m.SenderName or ""),
+                    "kontakt": contact_by_email.get(email, ""),
+                })
+            except Exception:
+                continue
+        if not candidates:
+            messagebox.showinfo("Outlook-Abgleich", "Keine neuen Mails gefunden (alle bereits erfasst).")
+            return
+
+        dlg = tk.Toplevel(self)
+        dlg.title(f"Outlook-Abgleich: {len(candidates)} neue Mails")
+        dlg.geometry("760x520")
+        dlg.transient(self)
+        dlg.grab_set()
+        ttk.Label(dlg, text="Neue Mails im Posteingang – anzuhängende Anfragen auswählen:",
+                  wraplength=700).pack(anchor=tk.W, padx=12, pady=(10, 4))
+        frame = ttk.Frame(dlg)
+        frame.pack(fill=tk.BOTH, expand=True, padx=12)
+        canvas = tk.Canvas(frame, highlightthickness=0)
+        sb = ttk.Scrollbar(frame, orient=tk.VERTICAL, command=canvas.yview)
+        inner = ttk.Frame(canvas)
+        inner.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
+        canvas.create_window((0, 0), window=inner, anchor=tk.NW)
+        canvas.configure(yscrollcommand=sb.set)
+        canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        sb.pack(side=tk.RIGHT, fill=tk.Y)
+        checks = []
+        for c in candidates:
+            v = tk.BooleanVar(value=True)
+            checks.append((v, c))
+            ttk.Checkbutton(inner, variable=v,
+                            text=f"{c['datum']}  {c['absender']} <{c['email']}>: {c['betreff']}"
+                                 + (f"  → Kontakt: {c['kontakt']}" if c['kontakt'] else "  (kein Kontakt-Match)")
+                            ).pack(anchor=tk.W, pady=1)
+
+        def do_sync() -> None:
+            n = 0
+            nums = []
+            for a in self.anfragen_rows:
+                try:
+                    nums.append(int(str(a[ai["Nr."]]).strip()))
+                except (ValueError, IndexError):
+                    pass
+            next_nr = max(nums) + 1 if nums else 1
+            for v, c in checks:
+                if not v.get():
+                    continue
+                row = [""] * len(self.anfragen_headers)
+                def put(name, val):
+                    if name in ai:
+                        row[ai[name]] = val
+                put("Nr.", str(next_nr)); next_nr += 1
+                put("Absender", c["absender"])
+                put("E-Mail", c["email"])
+                put("Zugeordneter Kontakt", c["kontakt"])
+                put("Betreff", c["betreff"])
+                put("Textauszug (Anfang, gekürzt)", c["body"])
+                put("Datum", c["datum"])
+                if "Anfragetext (voll)" in ai:
+                    row[ai["Anfragetext (voll)"]] = c["body"]
+                self.anfragen_rows.append(row)
+                n += 1
+            self.dirty = True
+            dlg.destroy()
+            self._set_status(f"Outlook-Abgleich: {n} Anfragen übernommen (noch nicht gespeichert – Strg+S).")
+            messagebox.showinfo("Outlook-Abgleich", f"{n} Mails als Anfragen übernommen.\nMit Strg+S speichern.")
+
+        ttk.Button(dlg, text=f"{len(candidates)} Mails als Anfragen übernehmen", command=do_sync).pack(pady=8)
 
     # ---------------------------------------------------------- Import
     def on_import(self) -> None:
