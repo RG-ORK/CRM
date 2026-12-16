@@ -541,11 +541,17 @@ class CrmApp(tk.Tk):
             return False
         row = self.rows[self.detail_index]
         for i, var in self.detail_entries.items():
-            if var.get() != (row[i] if i < len(row) else ""):
-                return True
+            try:
+                if var.get() != (row[i] if i < len(row) else ""):
+                    return True
+            except tk.TclError:
+                continue
         for i, t in self.detail_texts.items():
-            if t.get("1.0", "end-1c") != (row[i] if i < len(row) else ""):
-                return True
+            try:
+                if t.get("1.0", "end-1c") != (row[i] if i < len(row) else ""):
+                    return True
+            except tk.TclError:
+                continue
         return False
 
     def _prompt_detail_changes(self) -> bool:
@@ -627,6 +633,8 @@ class CrmApp(tk.Tk):
                 pass
             self.detail_win = None
             self.detail_inner = None
+            self.detail_entries.clear()
+            self.detail_texts.clear()
         if self.dirty:
             try:
                 self.lift()
@@ -664,6 +672,8 @@ class CrmApp(tk.Tk):
                     pass
             self.detail_win = None
             self.detail_inner = None
+            self.detail_entries.clear()
+            self.detail_texts.clear()
 
     def _render_detail(self) -> None:
         if self.detail_inner is None:
