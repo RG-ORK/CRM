@@ -97,6 +97,8 @@ class CrmApp(tk.Tk):
         self.sort_reverse = False
         self.legend_rows: list[list[str]] = []
         self._current_sheet = ""
+        self.anfragen_headers: list[str] = []
+        self.anfragen_rows: list[list[str]] = []
         self.field_config = crm_core.load_field_config(
             os.path.join(os.path.dirname(os.path.abspath(__file__)), crm_core.FIELD_CONFIG_FILE))
         self.selected: set[int] = set()
@@ -127,11 +129,6 @@ class CrmApp(tk.Tk):
         g = add_group("Datei")
         btn(g, "Speichern", self.on_save)
         btn(g, "Speichern unter …", self.on_save_as)
-        ttk.Label(g, text="Blatt:").pack(side=tk.LEFT, padx=(8, 2))
-        self.sheet_var = tk.StringVar()
-        self.sheet_box = ttk.Combobox(g, textvariable=self.sheet_var, state="readonly", width=14)
-        self.sheet_box.pack(side=tk.LEFT, padx=2)
-        self.sheet_box.bind("<<ComboboxSelected>>", lambda e: self.on_sheet_change())
 
         g = add_group("Datensätze")
         btn(g, "Neuer Datensatz …", self.on_wizard)
@@ -322,39 +319,29 @@ class CrmApp(tk.Tk):
         if not path:
             self._set_status(f"CRM-Datei '{AUTO_FILE}' nicht gefunden (App-Ordner oder Desktop).")
             return
-        try:
-            from openpyxl import load_workbook
-            wb = load_workbook(path, read_only=True)
-            self.sheet_names = list(wb.sheetnames)
-            wb.close()
-        except Exception as exc:
-            messagebox.showerror("Fehler", f"Datei kann nicht gelesen werden:\n{exc}")
-            return
         self.file_path = path
-        self.sheet_box["values"] = self.sheet_names
-        sheet = "Kontakte" if "Kontakte" in self.sheet_names else self.sheet_names[0]
-        self.sheet_var.set(sheet)
-        self.load_sheet(sheet)
+        self._load_all()
 
-    def on_open(self) -> None:
-        path = filedialog.askopenfilename(
-            title="CRM-Datei öffnen",
-            filetypes=[("Excel-Dateien", "*.xlsx"), ("Alle Dateien", "*.*")])
-        if not path:
-            return
+    def _load_all(self) -> None:
         try:
             from openpyxl import load_workbook
-            wb = load_workbook(path, read_only=True)
+            wb = load_workbook(self.file_path, read_only=True)
             self.sheet_names = list(wb.sheetnames)
             wb.close()
         except Exception as exc:
             messagebox.showerror("Fehler", f"Datei kann nicht gelesen werden:\n{exc}")
             return
-        self.file_path = path
-        self.sheet_box["values"] = self.sheet_names
-        sheet = "Kontakte" if "Kontakte" in self.sheet_names else self.sheet_names[0]
-        self.sheet_var.set(sheet)
-        self.load_sheet(sheet)
+        self.load_sheet("Kontakte")
+        # Anfragen-Blatt im Hintergrund laden ( fuer die Detailansicht )
+        self.anfragen_headers = []
+        self.anfragen_rows = []
+        if "Anfragen" in self.sheet_names:
+            try:
+                a = crm_core.load_sheet(self.file_path, "Anfragen")
+                self.anfragen_headers = a["headers"]
+                self.anfragen_rows = a["rows"]
+            except Exception:
+                pass
 
     def load_sheet(self, sheet: str) -> None:
         if self.file_path:
@@ -375,9 +362,8 @@ class CrmApp(tk.Tk):
                 v.set("(alle)")
             self._rebuild_filter_combos()
             self._load_legend()
-            self._current_sheet = sheet
             self.apply_filter()
-            self._set_status(f"{len(self.rows)} Datensätze geladen ({sheet}).")
+            self._set_status(f"{len(self.rows)} Datensätze geladen (Kontakte).")
 
     def on_save(self) -> None:
         if not self.file_path:
@@ -390,7 +376,7 @@ class CrmApp(tk.Tk):
                 shutil.copy2(self.file_path, self.file_path + ".bak")
             except OSError:
                 pass
-        crm_core.save_sheet(self.file_path, self.sheet_var.get(), self.headers, self.rows,
+        crm_core.save_sheet(self.file_path, "Kontakte", self.headers, self.rows,
                             header_row=self.header_row,
                             title="Mini-CRM" if self.header_row > 1 else None)
         self.dirty = False
@@ -423,15 +409,6 @@ class CrmApp(tk.Tk):
                 self.headers.insert(idx, new_col)
                 for row in self.rows:
                     row.insert(idx, "")
-
-    def on_sheet_change(self) -> None:
-        if not self._prompt_detail_changes():
-            self.sheet_var.set(self._current_sheet)
-            return
-        if self.dirty and not messagebox.askyesno(
-                "Änderungen verwerfen?", "Ungespeicherte Änderungen gehen verloren. Trotzdem wechseln?"):
-            return
-        self.load_sheet(self.sheet_var.get())
 
     # ---------------------------------------------------------- Filter/Liste
     def on_reset_filter(self) -> None:
@@ -608,6 +585,7 @@ class CrmApp(tk.Tk):
         win.minsize(560, 420)
         self.detail_win = win
         notebook = ttk.Notebook(win)
+        self.detail_notebook = notebook
         notebook.pack(fill=tk.BOTH, expand=True, padx=6, pady=6)
         tab = ttk.Frame(notebook, padding=6)
         notebook.add(tab, text="Details")
@@ -620,8 +598,17 @@ class CrmApp(tk.Tk):
         canvas.configure(yscrollcommand=vsb.set)
         canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
         vsb.pack(side=tk.RIGHT, fill=tk.Y)
+        atab = ttk.Frame(notebook, padding=6)
+        notebook.add(atab, text="Anfragen")
+        self.anfragen_tree = ttk.Treeview(atab, show="headings", height=14)
+        avsb = ttk.Scrollbar(atab, orient=tk.VERTICAL, command=self.anfragen_tree.yview)
+        self.anfragen_tree.configure(yscrollcommand=avsb.set)
+        self.anfragen_tree.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        avsb.pack(side=tk.RIGHT, fill=tk.Y)
+        self.anfragen_tree.bind("<Double-1>", self.on_anfrage_open)
         win.protocol("WM_DELETE_WINDOW", self.on_detail_close)
         self._render_detail()
+        self._fill_anfragen_tab()
 
     def on_close(self) -> None:
         if not self._prompt_detail_changes():
@@ -674,6 +661,56 @@ class CrmApp(tk.Tk):
             self.detail_inner = None
             self.detail_entries.clear()
             self.detail_texts.clear()
+
+    def _match_anfragen(self, idx: int) -> list[list[str]]:
+        if not self.anfragen_headers or not self.anfragen_rows:
+            return []
+        row = self.rows[idx]
+        def g(name):
+            return row[self.headers.index(name)] if name in self.headers and self.headers.index(name) < len(row) else ""
+        email = g("E-Mail").strip().lower()
+        name = " ".join(x for x in [g("Vorname"), g("Nachname")] if x).strip().lower()
+        ai = {h: i for i, h in enumerate(self.anfragen_headers)}
+        out = []
+        for a in self.anfragen_rows:
+            amail = (a[ai["E-Mail"]] if "E-Mail" in ai and ai["E-Mail"] < len(a) else "").strip().lower()
+            zug = (a[ai["Zugeordneter Kontakt"]] if "Zugeordneter Kontakt" in ai and ai["Zugeordneter Kontakt"] < len(a) else "").strip().lower()
+            if email and amail and email in amail:
+                out.append(a)
+            elif name and zug and (name in zug or zug in name):
+                out.append(a)
+        return out
+
+    def _fill_anfragen_tab(self) -> None:
+        if not hasattr(self, "anfragen_tree") or self.detail_index is None:
+            return
+        matches = self._match_anfragen(self.detail_index)
+        t = self.anfragen_tree
+        t.delete(*t.get_children())
+        cols = [h for h in ["Nr.", "Absender", "E-Mail", "Betreff", "Textauszug (Anfang, gekürzt)"] if h in self.anfragen_headers]
+        if not cols:
+            cols = self.anfragen_headers[:5]
+        cids = [f"a{i}" for i in range(len(cols))]
+        t["columns"] = cids
+        for i, h in enumerate(cols):
+            t.heading(f"a{i}", text=h)
+            t.column(f"a{i}", width=max(80, min(300, len(h) * 9 + 40)), stretch=True)
+        aidx = [self.anfragen_headers.index(h) for h in cols]
+        for j, a in enumerate(matches):
+            t.insert("", tk.END, iid=str(j), values=[a[i] if i < len(a) else "" for i in aidx])
+        if self.detail_win is not None and hasattr(self, "detail_notebook"):
+            self.detail_notebook.tab(1, text=f"Anfragen ({len(matches)})")
+
+    def on_anfrage_open(self, event) -> None:
+        sel = self.anfragen_tree.selection()
+        if not sel:
+            return
+        j = int(sel[0])
+        matches = self._match_anfragen(self.detail_index)
+        if j < len(matches):
+            a = matches[j]
+            text = "\n\n".join(f"{h}: {a[i] if i < len(a) else ''}" for i, h in enumerate(self.anfragen_headers))
+            messagebox.showinfo("Anfrage", text, parent=self.detail_win)
 
     def _render_detail(self) -> None:
         if self.detail_inner is None:
