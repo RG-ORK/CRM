@@ -1,0 +1,9 @@
+Klima/Umwelt: klima, umwelt, co2, energiewende, nachhaltigkeit
+Sport: sport, fußball, fussball, vfb, spiel, wettkampf
+Politik: politik, bundestag, landtag, partei, wahl, minister
+Wirtschaft: wirtschaft, unternehmen, konzern, bilanz, insolvenz
+Bildung/Wissenschaft: schule, universität, bildung, forschung, wissenschaft, studie
+Soziales: soziales, kinder, jugend, armut, wohnungslos, hilfe
+Gesundheit: gesundheit, krankenhaus, pflege, corona, impfung
+Kultur: kultur, museum, theater, kunst, musik, film
+Recht: recht, gericht, anwalt, klage, gesetz
