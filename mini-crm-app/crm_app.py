@@ -26,7 +26,8 @@ DEFAULT_OUTLOOK_ACCOUNT = "ralph.gravenstein@offroadkids.de"
 OUTLOOK_SEEN_FILE = "outlook-gesehen.txt"
 
 # Legende als fester Text (Inhalt des Blatts "Legende")
-LEGEND_TEXT = """Kategorie: A = journalistische Anfrage/Redaktionskontakt; B = PR-relevanter Kontakt ohne direkte Anfrage
+LEGEND_TEXT = """Wiedervorlage am: Datum (TT.MM.JJJJ), zu dem der Kontakt wieder angesprochen werden soll; leer = keine. Überfällige Kontakte werden in der Liste rot markiert.
+Kategorie: A = journalistische Anfrage/Redaktionskontakt; B = PR-relevanter Kontakt ohne direkte Anfrage
 Gattung / Gattungsdetail: Gattung = Hauptkategorie (Print, Radio, TV/Film, Online/Games, Podcast, Medien-Event, Medienhaus, Creator, CSR/Wirtschaft, Sport, Politik, Bildung/Wissenschaft, Kultur, Netzwerk, Fachverband, Fachmedium, Fachstelle, Dienstleister, Agentur, Messe, Verein); Gattungsdetail = Ausdifferenzierung (z. B. Frauenzeitschriften, Newsmagazin, Tageszeitung)
 Vertretenes Medium: Publikationsort der Person, wenn in Signatur/Mail belegt
 Kontaktweg: direkt = Person hat selbst ins Postfach geschrieben; interne Weiterleitung = Anfrage kam über Kolleg*innen; zitiert = Person nur in zitiertem Mailverkehr belegt
@@ -54,6 +55,7 @@ SECTIONS = [
                  "Postfach", "Bemerkung zu Adresse"]),
     ("Inhalt", ["Themenbezüge", "Anliegen (Beleg aus Mails)", "Textauszug (Anfang, gekürzt)",
                 "Notizen"]),
+    ("Wiedervorlage", ["Wiedervorlage am", "Wiedervorlage-Notiz"]),
 ]
 SONSTIGES = "Sonstiges"
 
@@ -192,10 +194,17 @@ class CrmApp(tk.Tk):
         self.chk_email.trace_add("write", lambda *a: self.apply_filter())
         self.chk_addr = tk.BooleanVar(value=False)
         self.chk_addr.trace_add("write", lambda *a: self.apply_filter())
+        self.chk_overdue = tk.BooleanVar(value=False)
+        self.chk_overdue.trace_add("write", lambda *a: self.apply_filter())
+        self.chk_today = tk.BooleanVar(value=False)
+        self.chk_today.trace_add("write", lambda *a: self.apply_filter())
         self.filter_dynamic = ttk.Frame(f)
         self.filter_dynamic.pack(fill=tk.X, pady=4)
         ttk.Checkbutton(f, text="Nur mit E-Mail", variable=self.chk_email).pack(anchor=tk.W, pady=2)
         ttk.Checkbutton(f, text="Nur mit Adresse", variable=self.chk_addr).pack(anchor=tk.W, pady=2)
+        ttk.Checkbutton(f, text="Nur überfällig (Wiedervorlage < heute)",
+                        variable=self.chk_overdue).pack(anchor=tk.W, pady=2)
+        ttk.Checkbutton(f, text="Nur heute fällig", variable=self.chk_today).pack(anchor=tk.W, pady=2)
         ttk.Button(f, text="Filter zurücksetzen", command=self.on_reset_filter).pack(anchor=tk.W, pady=(10, 0))
         self.count_label = ttk.Label(f, text="")
         self.count_label.pack(anchor=tk.W, pady=(10, 0))
@@ -431,6 +440,12 @@ class CrmApp(tk.Tk):
                 self.headers.insert(idx, new_col)
                 for row in self.rows:
                     row.insert(idx, "")
+        for new_col in ("Wiedervorlage am", "Wiedervorlage-Notiz"):
+            if new_col not in self.headers:
+                idx = self.headers.index("Status") + 1 if "Status" in self.headers else len(self.headers)
+                self.headers.insert(idx, new_col)
+                for row in self.rows:
+                    row.insert(idx, "")
 
     # ---------------------------------------------------------- Filter/Liste
     def on_reset_filter(self) -> None:
@@ -439,6 +454,8 @@ class CrmApp(tk.Tk):
             v.set("(alle)")
         self.chk_email.set(False)
         self.chk_addr.set(False)
+        self.chk_overdue.set(False)
+        self.chk_today.set(False)
 
     def apply_filter(self) -> None:
         term = self.search_var.get().strip().lower()
@@ -461,6 +478,17 @@ class CrmApp(tk.Tk):
                 continue
             if self.chk_addr.get() and not any(row[j] for j in addr_idx):
                 continue
+            if (self.chk_overdue.get() or self.chk_today.get()) and "Wiedervorlage am" in self.headers:
+                w = self.headers.index("Wiedervorlage am")
+                d = crm_core.parse_date(row[w] if w < len(row) else "")
+                if d is None:
+                    continue
+                from datetime import date
+                today = date.today()
+                if self.chk_overdue.get() and not d < today:
+                    continue
+                if self.chk_today.get() and not d == today:
+                    continue
             self.filtered.append(i)
         self._sort_filtered()
         self.refresh_tree()
@@ -501,9 +529,17 @@ class CrmApp(tk.Tk):
             self.tree.column(f"c{i}", width=max(90, min(260, len(h) * 9 + 40)), stretch=True)
         for g, color in GATTUNG_COLORS.items():
             self.tree.tag_configure(g, background=color)
+        self.tree.tag_configure("overdue", background="#F8CBCB")
+        from datetime import date
+        w_idx = self.headers.index("Wiedervorlage am") if "Wiedervorlage am" in self.headers else -1
         for idx in self.filtered:
             values = ["☑" if idx in self.selected else ""] + [self.rows[idx][j] for j in self.list_col_indices]
-            self.tree.insert("", tk.END, iid=str(idx), values=values, tags=(self._gattung_tag(idx),))
+            tags = [self._gattung_tag(idx)]
+            if w_idx >= 0:
+                d = crm_core.parse_date(self.rows[idx][w_idx] if w_idx < len(self.rows[idx]) else "")
+                if d is not None and d < date.today():
+                    tags.append("overdue")
+            self.tree.insert("", tk.END, iid=str(idx), values=values, tags=tuple(tags))
 
     def on_toggle_all(self) -> None:
         if self.selected and set(self.filtered) == self.selected:
