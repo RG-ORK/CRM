@@ -221,7 +221,8 @@ class CrmApp(tk.Tk):
         self.tag_filter_var = tk.StringVar(value="")
         self.tag_filter_var.trace_add("write", lambda *a: self.apply_filter())
         ttk.Label(f, text="Schlagwortwolke (Klick = Filter):", font=("TkDefaultFont", 10, "bold")).pack(anchor=tk.W, pady=(12, 2))
-        self.tag_cloud = tk.Text(f, height=10, wrap=tk.WORD, relief=tk.FLAT, bg=self.filter_frame.cget("background"),
+        frame_bg = ttk.Style().lookup("TFrame", "background") or "#d9d9d9"
+        self.tag_cloud = tk.Text(f, height=10, wrap=tk.WORD, relief=tk.FLAT, bg=frame_bg,
                                   cursor="arrow", highlightthickness=0)
         self.tag_cloud.pack(fill=tk.BOTH, expand=True)
         self.legend_visible = tk.BooleanVar(value=False)
