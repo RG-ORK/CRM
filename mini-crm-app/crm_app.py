@@ -221,7 +221,8 @@ class CrmApp(tk.Tk):
         self.tag_filter_var = tk.StringVar(value="")
         self.tag_filter_var.trace_add("write", lambda *a: self.apply_filter())
         ttk.Label(f, text="Schlagwortwolke (Klick = Filter):", font=("TkDefaultFont", 10, "bold")).pack(anchor=tk.W, pady=(12, 2))
-        self.tag_cloud = ttk.Frame(f)
+        self.tag_cloud = tk.Text(f, height=10, wrap=tk.WORD, relief=tk.FLAT, bg=self.filter_frame.cget("background"),
+                                  cursor="arrow", highlightthickness=0)
         self.tag_cloud.pack(fill=tk.BOTH, expand=True)
         self.legend_visible = tk.BooleanVar(value=False)
         self.legend_edit = tk.BooleanVar(value=False)
@@ -481,22 +482,27 @@ class CrmApp(tk.Tk):
         return freq
 
     def _rebuild_tag_cloud(self) -> None:
-        for w in self.tag_cloud.winfo_children():
-            w.destroy()
+        tc = self.tag_cloud
+        tc.config(state=tk.NORMAL)
+        tc.delete("1.0", tk.END)
+        tc.tag_remove("all", "1.0", tk.END)
         freq = self._all_tags()
         if not freq:
-            ttk.Label(self.tag_cloud, text="(noch keine Tags vergeben)").pack(anchor=tk.W)
+            tc.insert(tk.END, "(noch keine Tags vergeben)")
+            tc.config(state=tk.DISABLED)
             return
         active = self.tag_filter_var.get().strip().lower()
         mx = max(freq.values())
-        wrap = ttk.Frame(self.tag_cloud)
-        wrap.pack(fill=tk.BOTH, expand=True)
-        for tag, n in sorted(freq.items(), key=lambda kv: (-kv[1], kv[0].lower())):
+        for i, (tag, n) in enumerate(sorted(freq.items(), key=lambda kv: (-kv[1], kv[0].lower()))):
             size = 9 + int(9 * (n / mx))
-            lbl = tk.Label(wrap, text=tag, fg="#0055aa" if tag.lower() != active else "#aa2200",
-                           cursor="hand2", font=("TkDefaultFont", size, "bold" if tag.lower() == active else "normal"))
-            lbl.pack(side=tk.LEFT, padx=3, pady=1)
-            lbl.bind("<Button-1>", lambda e, t=tag: self._toggle_tag(t))
+            tname = f"tag{i}"
+            tc.tag_config(tname, font=("TkDefaultFont", size, "bold" if tag.lower() == active else "normal"),
+                          foreground="#aa2200" if tag.lower() == active else "#0055aa")
+            tc.tag_bind(tname, "<Button-1>", lambda e, t=tag: self._toggle_tag(t))
+            tc.tag_bind(tname, "<Enter>", lambda e: tc.config(cursor="hand2"))
+            tc.tag_bind(tname, "<Leave>", lambda e: tc.config(cursor="arrow"))
+            tc.insert(tk.END, tag + "  ", tname)
+        tc.config(state=tk.DISABLED)
 
     def _toggle_tag(self, tag: str) -> None:
         if self.tag_filter_var.get().strip().lower() == tag.lower():
