@@ -181,6 +181,15 @@ class CrmApp(tk.Tk):
 
     def _build_filters(self) -> None:
         f = self.filter_frame
+        canvas = tk.Canvas(f, highlightthickness=0)
+        vsb = ttk.Scrollbar(f, orient=tk.VERTICAL, command=canvas.yview)
+        inner = ttk.Frame(canvas)
+        inner.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
+        canvas.create_window((0, 0), window=inner, anchor=tk.NW)
+        canvas.configure(yscrollcommand=vsb.set)
+        canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        vsb.pack(side=tk.RIGHT, fill=tk.Y)
+        f = inner  # alle Filter-Elemente landen im scrollbaren Innenrahmen
         ttk.Label(f, text="Suche & Filter", font=("TkDefaultFont", 11, "bold")).pack(anchor=tk.W)
         ttk.Label(f, text="Freitext (alle Felder):").pack(anchor=tk.W, pady=(8, 0))
         self.search_var = tk.StringVar()
