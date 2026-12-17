@@ -30,3 +30,8 @@ Alles lokal auf deinem Windows-PC. Keine Cloud, keine Registrierung.
 - `install-python.ps1` – automatische Python-Installation (nur beim ersten Start)
 - `crm_app.py` – die App-Oberflaeche
 - `crm_core.py` – Laden/Speichern/Export-Logik
+
+## Update-Verfahren (Datensicherung)
+- **Nie** den neuen ZIP-Inhalt über den alten App-Ordner entpacken – sonst wird die xlsx überschrieben.
+- Stattdessen: Neues ZIP in einen eigenen Ordner entpacken (z. B. `Downloads\CRM-neu`), dann im alten App-Ordner **`Mini-CRM-update.bat`** aufrufen und den neuen `mini-crm-app`-Ordner als Parameter angeben. Es werden nur Programmdateien kopiert, die xlsx bleibt erhalten.
+- Alternative: Die xlsx dauerhaft **neben** den App-Ordner oder auf den **Desktop** legen – die App findet sie dort automatisch (App-Ordner > Elternordner > Desktop).
