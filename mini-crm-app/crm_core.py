@@ -122,6 +122,36 @@ DEFAULT_FIELD_CONFIG = {
 FIELD_CONFIG_FILE = "feldconfig.json"
 
 
+import re
+
+_PHONE_HINT = re.compile(r"(?:Tel\.?|Telefon|Mobil|Mobile|Fon|Fax)[.:\s]*([+0-9][0-9\s\-()/\.]{5,20})", re.IGNORECASE)
+_PHONE_GENERIC = re.compile(r"(?<![\w])([+]49|0)[0-9][0-9\s\-()/\.]{6,20}")
+_PLZ_ORT = re.compile(r"(?m)^\s*(\d{5})\s+([A-ZÄÖÜ][A-Za-zÄÖÜäöüß\-\. ]{1,40})\s*$")
+_STREET = re.compile(r"(?m)^\s*([A-ZÄÖÜ][A-Za-zÄÖÜäöüß\-\. ]{2,40}\s+\d{1,4}[a-zA-Z]?)\s*$")
+
+
+def extract_phone(text: str) -> str:
+    """Erkennt eine Telefonnummer im Mailtext (bevorzugt mit Tel./Mobil-Hinweis)."""
+    m = _PHONE_HINT.search(text)
+    if m:
+        return m.group(1).strip()
+    m = _PHONE_GENERIC.search(text)
+    return m.group(0).strip() if m else ""
+
+
+def extract_address(text: str) -> dict:
+    """Erkennt PLZ/Ort (und ggf. Straße) im Mailtext. Nur wenn PLZ+Ort sicher gefunden."""
+    out = {"straße": "", "plz": "", "ort": ""}
+    m = _PLZ_ORT.search(text)
+    if not m:
+        return out
+    out["plz"], out["ort"] = m.group(1), m.group(2).strip()
+    s = _STREET.search(text)
+    if s:
+        out["straße"] = s.group(1).strip()
+    return out
+
+
 def load_field_config(path: str) -> dict:
     """Laedt die Feld-Konfiguration; unbekannte Felder bekommen den Default."""
     import json
