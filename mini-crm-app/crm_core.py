@@ -152,6 +152,18 @@ def extract_address(text: str) -> dict:
     return out
 
 
+def parse_date(s: str):
+    """Parst dd.mm.yyyy / yyyy-mm-dd / dd.mm.yy zu einem date (oder None)."""
+    from datetime import date, datetime
+    s = (s or "").strip()
+    for fmt in ("%d.%m.%Y", "%Y-%m-%d", "%d.%m.%y"):
+        try:
+            return datetime.strptime(s, fmt).date()
+        except ValueError:
+            pass
+    return None
+
+
 def load_field_config(path: str) -> dict:
     """Laedt die Feld-Konfiguration; unbekannte Felder bekommen den Default."""
     import json
