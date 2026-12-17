@@ -319,6 +319,7 @@ class CrmApp(tk.Tk):
         self.detail_entries: dict[int, tk.StringVar] = {}
         self.detail_texts: dict[int, tk.Text] = {}
         self.anfrage_widgets: list = []
+        self.unverified: dict[int, set] = {}  # Kontakt-Index -> automatisch befüllte, ungeprüfte Felder
 
     # ---------------------------------------------------------- Datei
     def _auto_load(self) -> None:
@@ -776,6 +777,13 @@ class CrmApp(tk.Tk):
         self._fill_anfragen_tab()
         self._set_status("Anfrage gelöscht (noch nicht gespeichert – Strg+S).")
 
+    def on_mark_checked(self, field: str) -> None:
+        if self.detail_index in self.unverified:
+            self.unverified[self.detail_index].discard(field)
+            if not self.unverified[self.detail_index]:
+                del self.unverified[self.detail_index]
+        self._render_detail()
+
     def on_open_in_outlook(self, entry_id: str) -> None:
         try:
             import win32com.client
@@ -895,6 +903,10 @@ class CrmApp(tk.Tk):
                 if self._legend_entry(self.headers[i]):
                     ttk.Button(lcell, text="ⓘ", width=2,
                                command=lambda f=self.headers[i]: self.on_info(f)).pack(side=tk.LEFT, padx=2)
+                if (self.detail_index in self.unverified
+                        and self.headers[i] in self.unverified[self.detail_index]):
+                    ttk.Button(lcell, text="geprüft ✓", width=9,
+                               command=lambda f=self.headers[i]: self.on_mark_checked(f)).pack(side=tk.LEFT, padx=2)
                 value = row[i] if i < len(row) else ""
                 if self.headers[i] in LONG_TEXT_FIELDS:
                     t = tk.Text(box, width=44, height=5, wrap=tk.WORD)
@@ -1167,10 +1179,10 @@ class CrmApp(tk.Tk):
             ns = outlook.GetNamespace("MAPI")
             prog = tk.Toplevel(self)
             prog.title("Outlook-Abgleich")
-            ttk.Label(prog, text="Lese Postfach – bitte warten …", padding=12).pack()
-            pb = ttk.Progressbar(prog, mode="indeterminate", length=320)
-            pb.pack(padx=12, pady=8)
-            pb.start(12)
+            prog_var = tk.StringVar(value="Lese Postfach …")
+            ttk.Label(prog, textvariable=prog_var, padding=(12, 12, 12, 4)).pack()
+            pb = ttk.Progressbar(prog, mode="determinate", length=360)
+            pb.pack(padx=12, pady=(0, 12))
             prog.update()
             accounts = self._outlook_accounts()
             stores = []
@@ -1197,12 +1209,15 @@ class CrmApp(tk.Tk):
             for _name, inbox in stores:
                 for m in inbox.Items:
                     items.append(m)
+            pb["maximum"] = max(len(items), 1)
             def _rt(m):
                 try:
                     return m.ReceivedTime.timestamp()
                 except Exception:
                     return 0.0
             items.sort(key=_rt, reverse=True)
+            pb["value"] = len(items)
+            prog_var.set(f"{len(items)} Mails gelesen – bereite Vorschau vor …")
             prog.update()
         except Exception as exc:
             try:
@@ -1230,8 +1245,11 @@ class CrmApp(tk.Tk):
                         r[i] for i in ni if i < len(r) and r[i])
 
         candidates = []
-        for m in items:
+        for mi, m in enumerate(items, 1):
             try:
+                prog_var.set(f"Mail {mi} von {len(items)} wird geprüft …")
+                pb["value"] = mi
+                prog.update()
                 if m.SenderEmailType == "EX":
                     email = m.Sender.GetExchangeUser().PrimarySmtpAddress
                 else:
@@ -1323,7 +1341,7 @@ class CrmApp(tk.Tk):
                     continue
                 kontakt = c["kontakt"]
                 if not kontakt:
-                    # unbekannter Absender: neuen Kontakt anlegen
+                    # unbekannter Absender: neuen Kontakt anlegen, Mailtext nach Telefon/Adresse durchsuchen
                     parts = c["absender"].split()
                     vor = parts[0] if parts else ""
                     nach = " ".join(parts[1:]) if len(parts) > 1 else ""
@@ -1336,7 +1354,21 @@ class CrmApp(tk.Tk):
                     cput("Nachname", nach)
                     cput("E-Mail", c["email"])
                     cput("Kategorie", "B")
+                    unverified = set()
+                    phone = crm_core.extract_phone(c["body"])
+                    if phone:
+                        cput("Telefon", phone)
+                        unverified.add("Telefon")
+                    addr = crm_core.extract_address(c["body"])
+                    if addr["plz"]:
+                        if addr["straße"]:
+                            cput("Straße & Nr.", addr["straße"])
+                            unverified.add("Straße & Nr.")
+                        cput("PLZ", addr["plz"])
+                        cput("Ort", addr["ort"])
+                        unverified |= {"PLZ", "Ort"}
                     self.rows.append(new_row)
+                    self.unverified[len(self.rows) - 1] = unverified
                     new_contacts += 1
                 row = [""] * len(self.anfragen_headers)
                 def put(name, val):
