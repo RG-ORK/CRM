@@ -345,6 +345,7 @@ class CrmApp(tk.Tk):
         self.detail_entries: dict[int, tk.StringVar] = {}
         self.detail_texts: dict[int, tk.Text] = {}
         self.anfrage_widgets: list = []
+        self.historie_widgets: list = []
         self.unverified: dict[int, set] = {}  # Kontakt-Index -> automatisch befüllte, ungeprüfte Felder
 
     # ---------------------------------------------------------- Datei
@@ -468,6 +469,10 @@ class CrmApp(tk.Tk):
             self.headers.insert(idx, "Tags")
             for row in self.rows:
                 row.insert(idx, "")
+        if "Historie" not in self.headers:
+            self.headers.append("Historie")
+            for row in self.rows:
+                row.append("")
 
     # ---------------------------------------------------------- Filter/Liste
     def _all_tags(self) -> dict[str, int]:
@@ -739,9 +744,21 @@ class CrmApp(tk.Tk):
         acanvas.configure(yscrollcommand=avsb.set)
         acanvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
         avsb.pack(side=tk.RIGHT, fill=tk.Y)
+        htab = ttk.Frame(notebook, padding=6)
+        notebook.add(htab, text="Historie")
+        hcanvas = tk.Canvas(htab, highlightthickness=0)
+        hvsb = ttk.Scrollbar(htab, orient=tk.VERTICAL, command=hcanvas.yview)
+        self.historie_tab_inner = ttk.Frame(hcanvas)
+        self.historie_tab_inner.bind("<Configure>",
+                                     lambda e: hcanvas.configure(scrollregion=hcanvas.bbox("all")))
+        hcanvas.create_window((0, 0), window=self.historie_tab_inner, anchor=tk.NW)
+        hcanvas.configure(yscrollcommand=hvsb.set)
+        hcanvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        hvsb.pack(side=tk.RIGHT, fill=tk.Y)
         win.protocol("WM_DELETE_WINDOW", self.on_detail_close)
         self._render_detail()
         self._fill_anfragen_tab()
+        self._fill_historie_tab()
 
     def on_close(self) -> None:
         if not self._prompt_detail_changes():
@@ -861,6 +878,8 @@ class CrmApp(tk.Tk):
             if eid:
                 ttk.Button(box, text="In Outlook öffnen",
                            command=lambda e=eid: self.on_open_in_outlook(e)).grid(row=4, column=1, sticky=tk.W, pady=2)
+            ttk.Button(box, text="Historie-Eintrag dazu anlegen",
+                       command=lambda nnr=nr: self.on_add_historie(nnr)).grid(row=5, column=1, sticky=tk.W, pady=2)
             self.anfrage_widgets.append((j, datum_var, betr_var, t))
         if not indices:
             ttk.Label(self.anfragen_tab_inner, text="Keine Anfragen zugeordnet.").pack(anchor=tk.W)
@@ -949,6 +968,96 @@ class CrmApp(tk.Tk):
             dlg.destroy()
 
         ttk.Button(dlg, text="Tags übernehmen", command=apply).pack(pady=8)
+
+    # ---------------------------------------------------------- Historie-Tab
+    def _historie_entries(self) -> list[list[str]]:
+        if self.detail_index is None or "Historie" not in self.headers:
+            return []
+        hi = self.headers.index("Historie")
+        raw = self.rows[self.detail_index][hi] if hi < len(self.rows[self.detail_index]) else ""
+        out = []
+        for line in raw.split("\n"):
+            line = line.strip()
+            if not line:
+                continue
+            parts = [p.strip() for p in line.split("|")]
+            while len(parts) < 3:
+                parts.append("")
+            out.append(parts[:3])  # [datum, text, anfrage-nr]
+        return out
+
+    def _fill_historie_tab(self) -> None:
+        if self.detail_win is None or not hasattr(self, "historie_tab_inner") or self.detail_index is None:
+            return
+        for w in self.historie_tab_inner.winfo_children():
+            w.destroy()
+        self.historie_widgets = []
+        row = self.rows[self.detail_index]
+        def g(name):
+            return row[self.headers.index(name)] if name in self.headers and self.headers.index(name) < len(row) else ""
+        name = " ".join(x for x in [g("Vorname"), g("Nachname")] if x) or g("Organisation")
+        ttk.Label(self.historie_tab_inner, text=f"Historie: {name}",
+                  font=("TkDefaultFont", 11, "bold")).pack(anchor=tk.W, pady=(0, 8))
+        entries = self._historie_entries()
+        for k, (datum, text, anr) in enumerate(entries):
+            box = ttk.LabelFrame(self.historie_tab_inner, text=f"Eintrag {k + 1}", padding=6)
+            box.pack(fill=tk.X, pady=4)
+            dv = tk.StringVar(value=datum)
+            tv = tk.StringVar(value=text)
+            av = tk.StringVar(value=anr)
+            ttk.Label(box, text="Datum:", width=12, anchor=tk.W).grid(row=0, column=0, sticky=tk.W)
+            ttk.Entry(box, textvariable=dv, width=16).grid(row=0, column=1, sticky=tk.W, padx=4)
+            ttk.Label(box, text="Anfrage-Nr.:", width=12, anchor=tk.W).grid(row=0, column=2, sticky=tk.W, padx=(8, 0))
+            ttk.Entry(box, textvariable=av, width=8).grid(row=0, column=3, sticky=tk.W, padx=4)
+            ttk.Label(box, text="Text:", width=12, anchor=tk.NW).grid(row=1, column=0, sticky=tk.NW)
+            ttk.Entry(box, textvariable=tv, width=80).grid(row=1, column=1, columnspan=3, sticky=tk.EW, padx=4, pady=2)
+            ttk.Button(box, text="Eintrag löschen",
+                       command=lambda kk=k: self.on_delete_historie(kk)).grid(row=2, column=3, sticky=tk.E, pady=4)
+            box.columnconfigure(1, weight=1)
+            self.historie_widgets.append((dv, tv, av))
+        if not entries:
+            ttk.Label(self.historie_tab_inner, text="Noch keine Einträge.").pack(anchor=tk.W)
+        btnrow = ttk.Frame(self.historie_tab_inner)
+        btnrow.pack(fill=tk.X, pady=8)
+        ttk.Button(btnrow, text="Neuer Eintrag …", command=self.on_add_historie).pack(side=tk.LEFT)
+        ttk.Button(btnrow, text="Historie-Änderungen übernehmen",
+                   command=self._commit_historie).pack(side=tk.LEFT, padx=8)
+        if hasattr(self, "detail_notebook"):
+            self.detail_notebook.tab(2, text=f"Historie ({len(entries)})")
+
+    def _commit_historie(self) -> None:
+        if "Historie" not in self.headers or self.detail_index is None:
+            return
+        hi = self.headers.index("Historie")
+        lines = []
+        for dv, tv, av in self.historie_widgets:
+            d, t, a = dv.get().strip(), tv.get().strip(), av.get().strip()
+            if d or t or a:
+                lines.append(" | ".join([d, t, a]))
+        self.rows[self.detail_index][hi] = "\n".join(lines)
+        self.dirty = True
+        self._fill_historie_tab()
+        self._set_status("Historie geändert (noch nicht gespeichert – Strg+S).")
+
+    def on_delete_historie(self, k: int) -> None:
+        self._commit_historie()
+        entries = self._historie_entries()
+        if 0 <= k < len(entries):
+            entries.pop(k)
+            hi = self.headers.index("Historie")
+            self.rows[self.detail_index][hi] = "\n".join(" | ".join(e) for e in entries)
+            self.dirty = True
+            self._fill_historie_tab()
+
+    def on_add_historie(self, anfrage_nr: str = "") -> None:
+        self._commit_historie()
+        from datetime import date
+        hi = self.headers.index("Historie")
+        cur = self.rows[self.detail_index][hi]
+        line = f"{date.today().strftime('%d.%m.%Y')} |  | {anfrage_nr}"
+        self.rows[self.detail_index][hi] = (cur + "\n" + line).strip("\n") if cur else line
+        self.dirty = True
+        self._fill_historie_tab()
 
     def on_mark_checked(self, field: str) -> None:
         if self.detail_index in self.unverified:
