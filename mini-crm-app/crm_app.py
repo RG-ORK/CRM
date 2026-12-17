@@ -1167,10 +1167,10 @@ class CrmApp(tk.Tk):
             ns = outlook.GetNamespace("MAPI")
             prog = tk.Toplevel(self)
             prog.title("Outlook-Abgleich")
-            ttk.Label(prog, text="Lese Postfach – bitte warten …", padding=12).pack()
-            pb = ttk.Progressbar(prog, mode="indeterminate", length=320)
-            pb.pack(padx=12, pady=8)
-            pb.start(12)
+            prog_var = tk.StringVar(value="Lese Postfach …")
+            ttk.Label(prog, textvariable=prog_var, padding=(12, 12, 12, 4)).pack()
+            pb = ttk.Progressbar(prog, mode="determinate", length=360)
+            pb.pack(padx=12, pady=(0, 12))
             prog.update()
             accounts = self._outlook_accounts()
             stores = []
@@ -1197,12 +1197,15 @@ class CrmApp(tk.Tk):
             for _name, inbox in stores:
                 for m in inbox.Items:
                     items.append(m)
+            pb["maximum"] = max(len(items), 1)
             def _rt(m):
                 try:
                     return m.ReceivedTime.timestamp()
                 except Exception:
                     return 0.0
             items.sort(key=_rt, reverse=True)
+            pb["value"] = len(items)
+            prog_var.set(f"{len(items)} Mails gelesen – bereite Vorschau vor …")
             prog.update()
         except Exception as exc:
             try:
@@ -1230,8 +1233,11 @@ class CrmApp(tk.Tk):
                         r[i] for i in ni if i < len(r) and r[i])
 
         candidates = []
-        for m in items:
+        for mi, m in enumerate(items, 1):
             try:
+                prog_var.set(f"Mail {mi} von {len(items)} wird geprüft …")
+                pb["value"] = mi
+                prog.update()
                 if m.SenderEmailType == "EX":
                     email = m.Sender.GetExchangeUser().PrimarySmtpAddress
                 else:
