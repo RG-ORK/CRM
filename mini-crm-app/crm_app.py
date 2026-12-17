@@ -49,6 +49,7 @@ SECTIONS = [
     ("Stammdaten", ["Anrede", "Titel", "Vorname", "Nachname", "Organisation",
                     "Rolle/Funktion", "Kategorie", "Gattung",
                     "Gattungsdetail", "Kontakttyp", "Vertretenes Medium", "Status",
+                    "Tags",
                     "Nr.", "Absender", "Zugeordneter Kontakt", "Betreff"]),
     ("Kontakt", ["E-Mail", "Telefon", "Mobil", "Kontaktweg"]),
     ("Adresse", ["Straße & Nr.", "Adresszusatz", "PLZ", "Ort",
@@ -208,6 +209,11 @@ class CrmApp(tk.Tk):
         ttk.Button(f, text="Filter zurücksetzen", command=self.on_reset_filter).pack(anchor=tk.W, pady=(10, 0))
         self.count_label = ttk.Label(f, text="")
         self.count_label.pack(anchor=tk.W, pady=(10, 0))
+        self.tag_filter_var = tk.StringVar(value="")
+        self.tag_filter_var.trace_add("write", lambda *a: self.apply_filter())
+        ttk.Label(f, text="Schlagwortwolke (Klick = Filter):", font=("TkDefaultFont", 10, "bold")).pack(anchor=tk.W, pady=(12, 2))
+        self.tag_cloud = ttk.Frame(f)
+        self.tag_cloud.pack(fill=tk.BOTH, expand=True)
         self.legend_visible = tk.BooleanVar(value=False)
         self.legend_edit = tk.BooleanVar(value=False)
         row = ttk.Frame(f)
@@ -446,8 +452,49 @@ class CrmApp(tk.Tk):
                 self.headers.insert(idx, new_col)
                 for row in self.rows:
                     row.insert(idx, "")
+        if "Tags" not in self.headers:
+            idx = self.headers.index("Status") + 1 if "Status" in self.headers else len(self.headers)
+            self.headers.insert(idx, "Tags")
+            for row in self.rows:
+                row.insert(idx, "")
 
     # ---------------------------------------------------------- Filter/Liste
+    def _all_tags(self) -> dict[str, int]:
+        freq: dict[str, int] = {}
+        if "Tags" not in self.headers:
+            return freq
+        ti = self.headers.index("Tags")
+        for row in self.rows:
+            for t in (row[ti] if ti < len(row) else "").split(","):
+                t = t.strip()
+                if t:
+                    freq[t] = freq.get(t, 0) + 1
+        return freq
+
+    def _rebuild_tag_cloud(self) -> None:
+        for w in self.tag_cloud.winfo_children():
+            w.destroy()
+        freq = self._all_tags()
+        if not freq:
+            ttk.Label(self.tag_cloud, text="(noch keine Tags vergeben)").pack(anchor=tk.W)
+            return
+        active = self.tag_filter_var.get().strip().lower()
+        mx = max(freq.values())
+        wrap = ttk.Frame(self.tag_cloud)
+        wrap.pack(fill=tk.BOTH, expand=True)
+        for tag, n in sorted(freq.items(), key=lambda kv: (-kv[1], kv[0].lower())):
+            size = 9 + int(9 * (n / mx))
+            lbl = tk.Label(wrap, text=tag, fg="#0055aa" if tag.lower() != active else "#aa2200",
+                           cursor="hand2", font=("TkDefaultFont", size, "bold" if tag.lower() == active else "normal"))
+            lbl.pack(side=tk.LEFT, padx=3, pady=1)
+            lbl.bind("<Button-1>", lambda e, t=tag: self._toggle_tag(t))
+
+    def _toggle_tag(self, tag: str) -> None:
+        if self.tag_filter_var.get().strip().lower() == tag.lower():
+            self.tag_filter_var.set("")
+        else:
+            self.tag_filter_var.set(tag)
+
     def on_reset_filter(self) -> None:
         self.search_var.set("")
         for v in self.filter_vars.values():
@@ -456,6 +503,7 @@ class CrmApp(tk.Tk):
         self.chk_addr.set(False)
         self.chk_overdue.set(False)
         self.chk_today.set(False)
+        self.tag_filter_var.set("")
 
     def apply_filter(self) -> None:
         term = self.search_var.get().strip().lower()
@@ -489,10 +537,18 @@ class CrmApp(tk.Tk):
                     continue
                 if self.chk_today.get() and not d == today:
                     continue
+            tagf = self.tag_filter_var.get().strip().lower()
+            if tagf and "Tags" in self.headers:
+                ti = self.headers.index("Tags")
+                tags = [t.strip().lower() for t in (row[ti] if ti < len(row) else "").split(",") if t.strip()]
+                if tagf not in tags:
+                    continue
             self.filtered.append(i)
         self._sort_filtered()
         self.refresh_tree()
-        self.count_label.config(text=f"{len(self.filtered)} von {len(self.rows)} Datensätzen")
+        self._rebuild_tag_cloud()
+        self.count_label.config(text=f"{len(self.filtered)} von {len(self.rows)} Datensätzen"
+                                 + (f" – Tag: {tagf}" if tagf else ""))
 
     def _sort_filtered(self) -> None:
         if 0 <= self.sort_col < len(self.headers):
@@ -813,6 +869,71 @@ class CrmApp(tk.Tk):
         self._fill_anfragen_tab()
         self._set_status("Anfrage gelöscht (noch nicht gespeichert – Strg+S).")
 
+    TAG_RULES_FILE = "tagregeln.txt"
+
+    def _tag_rules(self) -> dict[str, list[str]]:
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), self.TAG_RULES_FILE)
+        rules: dict[str, list[str]] = {}
+        try:
+            with open(path, encoding="utf-8") as f:
+                for l in f:
+                    l = l.strip()
+                    if l and not l.startswith("#") and ":" in l:
+                        tag, kws = l.split(":", 1)
+                        rules[tag.strip()] = [k.strip().lower() for k in kws.split(",") if k.strip()]
+        except OSError:
+            pass
+        return rules
+
+    def on_suggest_tags(self) -> None:
+        if self.detail_index is None:
+            return
+        ai = {h: i for i, h in enumerate(self.anfragen_headers)}
+        texts = []
+        for j in self._match_anfragen(self.detail_index):
+            a = self.anfragen_rows[j]
+            for col in ("Anfragetext (voll)", "Betreff", "Textauszug (Anfang, gekürzt)"):
+                if col in ai and ai[col] < len(a):
+                    texts.append(a[ai[col]])
+        blob = " ".join(texts).lower()
+        rules = self._tag_rules()
+        ti = self.headers.index("Tags") if "Tags" in self.headers else -1
+        current = set()
+        if ti >= 0:
+            current = {t.strip().lower() for t in (self.rows[self.detail_index][ti] if ti < len(self.rows[self.detail_index]) else "").split(",") if t.strip()}
+        suggestions = [tag for tag, kws in rules.items()
+                       if tag.lower() not in current and any(k in blob for k in kws)]
+        if not suggestions:
+            messagebox.showinfo("Tags vorschlagen", "Keine passenden Schlagwörter in den verknüpften Anfragen gefunden.",
+                                parent=self.detail_win)
+            return
+        dlg = tk.Toplevel(self.detail_win)
+        dlg.title("Tags aus Anfragen vorgeschlagen")
+        dlg.transient(self.detail_win)
+        dlg.grab_set()
+        ttk.Label(dlg, text="Zutreffende Tags (aus den Anfragetexten):").pack(anchor=tk.W, padx=10, pady=(10, 4))
+        checks = []
+        for tag in suggestions:
+            v = tk.BooleanVar(value=True)
+            checks.append((v, tag))
+            ttk.Checkbutton(dlg, text=tag, variable=v).pack(anchor=tk.W, padx=20)
+
+        def apply() -> None:
+            add = [t for v, t in checks if v.get()]
+            if add and ti >= 0:
+                row = self.rows[self.detail_index]
+                existing = [t.strip() for t in (row[ti] if ti < len(row) else "").split(",") if t.strip()]
+                for t in add:
+                    if t.lower() not in {e.lower() for e in existing}:
+                        existing.append(t)
+                row[ti] = ", ".join(existing)
+                self.dirty = True
+                self.apply_filter()
+                self._render_detail()
+            dlg.destroy()
+
+        ttk.Button(dlg, text="Tags übernehmen", command=apply).pack(pady=8)
+
     def on_mark_checked(self, field: str) -> None:
         if self.detail_index in self.unverified:
             self.unverified[self.detail_index].discard(field)
@@ -925,6 +1046,8 @@ class CrmApp(tk.Tk):
         head.pack(anchor=tk.W, pady=(0, 6))
         ttk.Button(self.detail_inner, text="Bei Google recherchieren …",
                    command=lambda: self.on_google_search()).pack(anchor=tk.W, pady=(0, 6))
+        ttk.Button(self.detail_inner, text="Tags aus Anfragen vorschlagen …",
+                   command=self.on_suggest_tags).pack(anchor=tk.W, pady=(0, 6))
         self.detail_mark_var.set(self.detail_index in self.selected)
         ttk.Checkbutton(self.detail_inner, text=" Für CSV-Export vormerken",
                         variable=self.detail_mark_var,
@@ -1059,6 +1182,9 @@ class CrmApp(tk.Tk):
             messagebox.showinfo("Assistent", "Bitte zuerst eine Datei öffnen.")
             return
         steps = [(title, idxs) for title, idxs in self._sections_for_headers() if title != SONSTIGES]
+        hidden = {self.headers.index(h) for h in HIDDEN_FIELDS if h in self.headers}
+        steps = [(t, [i for i in idxs if i not in hidden]) for t, idxs in steps]
+        steps = [(t, idxs) for t, idxs in steps if idxs]
         rest = [i for i in range(len(self.headers))
                 if all(i not in idxs for _, idxs in steps)]
         if rest:
